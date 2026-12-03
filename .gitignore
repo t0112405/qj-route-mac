@@ -1,0 +1,6 @@
+.DS_Store
+*.bak
+*.dwl
+*.dwl2
+*_qj_snapshot.json
+*_qj_cables.csv
