@@ -45,7 +45,7 @@
 ;;; 1. 全局会话配置与国标工程参数库
 ;;; ============================================================================
 
-(setq *QJ-VERSION* "1.1.0-Mac")
+(setq *QJ-VERSION* "1.1.1-Mac")
 (setq *QJ-APP* "QJ_ROUTE_APP")
 (setq *QJ-DCL-PATH* "/Users/zhujie/notebooklm learn/cadlisp/qj-route-mac/QJRouteMac.dcl")
 (setq *QJ-DCL-PATH-ALT* "/Users/zhujie/notebooklm learn/cadlisp/QJRouteMac.dcl")
@@ -2655,11 +2655,24 @@
 ;;; ============================================================================
 
 (defun qj:sys-compat-p (cab-sys route-sys / cs rs)
-  (setq cs (strcase cab-sys) rs (strcase route-sys))
+  (setq cs (strcase (if cab-sys cab-sys "")) rs (strcase (if route-sys route-sys "")))
   (cond
+    ((or (null cab-sys) (= cs "") (= cs "ALL")) T)
     ((not *QJ-STRICT-SYS*) T)
     ((or (= rs "ALL") (= rs "")) T)
     ((= cs rs) T)
+    (T nil)
+  )
+)
+
+;; 两段路由共同兼容的系统标签 (不兼容返回 nil)
+(defun qj:common-sys (s1 s2 / a b)
+  (setq a (strcase (if s1 s1 "ALL")) b (strcase (if s2 s2 "ALL")))
+  (cond
+    ((or (= a "ALL") (= a "")) b)
+    ((or (= b "ALL") (= b "")) a)
+    ((= a b) a)
+    ((not *QJ-STRICT-SYS*) "ALL")
     (T nil)
   )
 )
@@ -2799,15 +2812,18 @@
   adj
 )
 
-;; 构建 2.5D 拓扑图 (支持桥架、电缆沟、电缆井外壁吸附、埋管、跨层竖井、设备外框净距自动上桥)
-(defun qj:build-graph (scene / raw-segs sidx item hdl kv pts pn k p1 p2 d total-len acc-len
-                               el1 el2 e1 e2 id sys w zone
-                               splits i j sa sb int-r proj dist-p tv-p
-                               gnodes next-vid adj eq-vmap nd npt nkv ntype portal nel1 nel2 nsys nzone extra
-                               vid1 vid2 tlist prev-t cur-t pa pb ea eb lh lv
-                               eq-pt eq-kv eq-tag eq-el eq-zone eq-hw eq-hd drop-pts drop-lh
-                               w-it wpt wkv wid ww wl wsys wel wextra wzone
-                               rlist ra rb route-vid-limit)
+;; 构建 2.5D 拓扑图 (支持桥架、电缆沟、电缆井外壁吸附、埋管、跨层竖井、外壁T接桥接边、设备外框净距自动上桥)
+;; extra-pts: 可选必经点列表，会自动切分所在路由段
+;; 返回: (list gnodes adj eq-vmap scene route-vid-limit)
+(defun qj:build-graph-ex (scene extra-pts
+                          / raw-segs sidx item hdl kv pts pn k p1 p2 d total-len acc-len
+                            el1 el2 e1 e2 id sys w zone
+                            splits junc-bridges i j sa sb int-r proj dist-p tv-p csys jb jmode
+                            gnodes next-vid adj eq-vmap nd npt nkv ntype portal nel1 nel2 nsys nzone extra
+                            vid1 vid2 tlist prev-t cur-t pa pb ea eb lh lv
+                            eq-pt eq-kv eq-tag eq-el eq-zone eq-hw eq-hd drop-pts drop-lh
+                            w-it wpt wkv wid ww wl wsys wel wextra wzone
+                            rlist ra rb route-vid-limit rad-map v-sys-map ed-lst vsys attach-sys ep-pt ep-el)
   (setq raw-segs nil sidx 0)
   ;; 1. 拆解桥架、电缆沟、埋管为直线子段
   (foreach spec-pair (list (list "TRAYS"   "TRAY"   "P"   "300" "3.60")
@@ -2838,29 +2854,55 @@
   )
   (setq raw-segs (reverse raw-segs))
 
-  ;; 2. 收集切分点
-  (setq splits nil)
+  ;; 2. 收集切分点 + 外壁 T 接 / 宽廊道端头衔接桥接表 (解决 300mm+ 桥架/电缆沟外壁接管断连!)
+  (setq splits nil junc-bridges nil)
   (foreach sa raw-segs (setq splits (cons (cons (nth 0 sa) '(0.0 1.0)) splits)))
 
   (setq n (length raw-segs) i 0)
   (while (< i n)
     (setq sa (nth i raw-segs) j (1+ i))
     (while (< j n)
-      (setq sb (nth j raw-segs))
-      (if (or (not *QJ-STRICT-SYS*) (= (nth 3 sa) "ALL") (= (nth 3 sb) "ALL") (= (nth 3 sa) (nth 3 sb)))
+      (setq sb (nth j raw-segs)
+            csys (qj:common-sys (nth 3 sa) (nth 3 sb)))
+      (if csys
         (progn
-          (foreach ep (list (nth 5 sb) (nth 6 sb))
-            (setq proj (qj:pt-seg-proj ep (nth 5 sa) (nth 6 sa)) dist-p (nth 0 proj) tv-p (nth 1 proj))
-            (if (and (> tv-p 0.005) (< tv-p 0.995) (<= dist-p (+ (* 0.5 (nth 4 sa)) *QJ-SNAP-TOL*)))
-              (setq splits (qj:assoc-set (nth 0 sa) (cons tv-p (qj:assoc-get (nth 0 sa) splits nil)) splits))
+          ;; sb 的两个端点投影到 sa (覆盖 T 接中段 + 端头对宽桥架/宽沟外壁!)
+          (foreach ep (list (cons (nth 5 sb) (nth 8 sb)) (cons (nth 6 sb) (nth 9 sb)))
+            (setq ep-pt (car ep) ep-el (cdr ep)
+                  proj (qj:pt-seg-proj ep-pt (nth 5 sa) (nth 6 sa))
+                  dist-p (nth 0 proj) tv-p (nth 1 proj))
+            (if (<= dist-p (+ (* 0.5 (nth 4 sa)) *QJ-SNAP-TOL*))
+              (progn
+                (if (and (> tv-p 0.005) (< tv-p 0.995))
+                  (setq splits (qj:assoc-set (nth 0 sa) (cons tv-p (qj:assoc-get (nth 0 sa) splits nil)) splits))
+                )
+                (setq ea (+ (nth 8 sa) (* tv-p (- (nth 9 sa) (nth 8 sa))))
+                      jmode (cond ((and (= (nth 1 sa) "TRAY") (= (nth 1 sb) "TRAY")) "TRAY")
+                                  ((and (= (nth 1 sa) "TRENCH") (= (nth 1 sb) "TRENCH")) "TRENCH")
+                                  (T "PIPE")))
+                (setq junc-bridges (cons (list ep-pt ep-el (nth 2 proj) ea csys jmode (nth 10 sb) (nth 10 sa)) junc-bridges))
+              )
             )
           )
-          (foreach ep (list (nth 5 sa) (nth 6 sa))
-            (setq proj (qj:pt-seg-proj ep (nth 5 sb) (nth 6 sb)) dist-p (nth 0 proj) tv-p (nth 1 proj))
-            (if (and (> tv-p 0.005) (< tv-p 0.995) (<= dist-p (+ (* 0.5 (nth 4 sb)) *QJ-SNAP-TOL*)))
-              (setq splits (qj:assoc-set (nth 0 sb) (cons tv-p (qj:assoc-get (nth 0 sb) splits nil)) splits))
+          ;; sa 的两个端点投影到 sb
+          (foreach ep (list (cons (nth 5 sa) (nth 8 sa)) (cons (nth 6 sa) (nth 9 sa)))
+            (setq ep-pt (car ep) ep-el (cdr ep)
+                  proj (qj:pt-seg-proj ep-pt (nth 5 sb) (nth 6 sb))
+                  dist-p (nth 0 proj) tv-p (nth 1 proj))
+            (if (<= dist-p (+ (* 0.5 (nth 4 sb)) *QJ-SNAP-TOL*))
+              (progn
+                (if (and (> tv-p 0.005) (< tv-p 0.995))
+                  (setq splits (qj:assoc-set (nth 0 sb) (cons tv-p (qj:assoc-get (nth 0 sb) splits nil)) splits))
+                )
+                (setq eb (+ (nth 8 sb) (* tv-p (- (nth 9 sb) (nth 8 sb))))
+                      jmode (cond ((and (= (nth 1 sa) "TRAY") (= (nth 1 sb) "TRAY")) "TRAY")
+                                  ((and (= (nth 1 sa) "TRENCH") (= (nth 1 sb) "TRENCH")) "TRENCH")
+                                  (T "PIPE")))
+                (setq junc-bridges (cons (list ep-pt ep-el (nth 2 proj) eb csys jmode (nth 10 sa) (nth 10 sb)) junc-bridges))
+              )
             )
           )
+          ;; X 型平面中段交叉 (仅同标高连通，异标高立交不连通!)
           (setq int-r (qj:seg-seg-int (nth 5 sa) (nth 6 sa) (nth 5 sb) (nth 6 sb) 0.002))
           (if int-r
             (progn
@@ -2881,7 +2923,7 @@
     (setq i (1+ i))
   )
 
-  ;; 2b. 电缆井 & 节点在附近线段上的投影切分
+  ;; 2b. 电缆井 & 节点 & 可选必经点 在附近线段上的投影切分
   (foreach w-it (qj:assoc-get "WELLS" scene nil)
     (setq wpt (nth 3 w-it) wkv (nth 2 w-it)
           ww (qj:parse-real (qj:assoc-get "WW" wkv "1200") 1200.0)
@@ -2904,8 +2946,17 @@
       )
     )
   )
+  (foreach ep-pt extra-pts
+    (foreach sa raw-segs
+      (setq proj (qj:pt-seg-proj ep-pt (nth 5 sa) (nth 6 sa)))
+      (if (and (> (nth 1 proj) 0.005) (< (nth 1 proj) 0.995)
+               (<= (nth 0 proj) (+ (* 0.5 (nth 4 sa)) (* 4.0 *QJ-SNAP-TOL*))))
+        (setq splits (qj:assoc-set (nth 0 sa) (cons (nth 1 proj) (qj:assoc-get (nth 0 sa) splits nil)) splits))
+      )
+    )
+  )
 
-  ;; 2c. 设备外框边缘投影切分
+  ;; 2c. 设备外框边缘投影切分 (扣除桥架/沟半宽，与最近距离诊断 100% 口径一致!)
   (foreach eq-it (qj:assoc-get "EQS" scene nil)
     (setq eq-pt (nth 3 eq-it) eq-kv (nth 2 eq-it)
           eq-hw (* 0.5 (qj:parse-real (qj:assoc-get "W" eq-kv (qj:fmt (nth 4 eq-it) 0)) (nth 4 eq-it)))
@@ -2913,20 +2964,25 @@
     (foreach sa raw-segs
       (setq proj (qj:pt-seg-proj eq-pt (nth 5 sa) (nth 6 sa)))
       (if (and (> (nth 1 proj) 0.005) (< (nth 1 proj) 0.995)
-               (<= (qj:pt-box-dist (nth 2 proj) eq-pt eq-hw eq-hd) *QJ-ATTACH-TOL*))
+               (<= (max 0.0 (- (qj:pt-box-dist (nth 2 proj) eq-pt eq-hw eq-hd) (* 0.5 (nth 4 sa)))) *QJ-ATTACH-TOL*))
         (setq splits (qj:assoc-set (nth 0 sa) (cons (nth 1 proj) (qj:assoc-get (nth 0 sa) splits nil)) splits))
       )
     )
   )
 
-  ;; 3. 切分线段建边
-  (setq gnodes nil next-vid 0 adj nil)
-  (defun qj:_get-or-add-v (pt el zone / vid)
+  ;; 3. 切分线段建边，同时记录每个路由顶点的廊道半宽 rad-map (供 EQ 外框边缘精确测距)
+  (setq gnodes nil next-vid 0 adj nil rad-map nil)
+  (defun qj:_get-or-add-v (pt el zone rad / vid prev-r)
     (setq vid (qj:graph-intern-node pt el zone gnodes))
     (if (null vid)
       (progn
         (setq vid next-vid next-vid (1+ next-vid))
         (setq gnodes (cons (list vid (qj:pt2d pt) (float el) zone) gnodes))
+        (setq rad-map (qj:assoc-set vid (float rad) rad-map))
+      )
+      (progn
+        (setq prev-r (qj:assoc-get vid rad-map 0.0))
+        (if (> rad prev-r) (setq rad-map (qj:assoc-set vid (float rad) rad-map)))
       )
     )
     vid
@@ -2944,8 +3000,8 @@
                 eb (+ (nth 8 sa) (* cur-t  (- (nth 9 sa) (nth 8 sa))))
                 lh (* 0.001 (qj:dist2d pa pb))
                 lv (abs (- eb ea)))
-          (setq vid1 (qj:_get-or-add-v pa ea (nth 10 sa))
-                vid2 (qj:_get-or-add-v pb eb (nth 10 sa)))
+          (setq vid1 (qj:_get-or-add-v pa ea (nth 10 sa) (* 0.5 (nth 4 sa)))
+                vid2 (qj:_get-or-add-v pb eb (nth 10 sa) (* 0.5 (nth 4 sa))))
           (if (/= vid1 vid2)
             (setq adj (qj:add-edge adj vid1 vid2 (nth 1 sa) (nth 2 sa) (nth 3 sa) lh lv 0.0 (list pa pb)))
           )
@@ -2955,7 +3011,19 @@
     )
   )
 
-  ;; 4. 同 XY 不同标高自然衔接 (桥架/沟/埋管垂直转换)
+  ;; 3b. 写入全部外壁 T 接 / 端头衔接桥接边 (确保宽桥架/宽沟外壁接管 100% 连通且含精确垂直高差!)
+  (foreach jb junc-bridges
+    (setq vid1 (qj:_get-or-add-v (nth 0 jb) (nth 1 jb) (nth 6 jb) 0.0)
+          vid2 (qj:_get-or-add-v (nth 2 jb) (nth 3 jb) (nth 7 jb) 0.0))
+    (if (/= vid1 vid2)
+      (setq adj (qj:add-edge adj vid1 vid2 (nth 5 jb) "JUNC" (nth 4 jb)
+                             (* 0.001 (qj:dist2d (nth 0 jb) (nth 2 jb)))
+                             (abs (- (nth 1 jb) (nth 3 jb)))
+                             0.0 (list (nth 0 jb) (nth 2 jb))))
+    )
+  )
+
+  ;; 4. 同 XY 不同标高自然衔接
   (setq gnodes (reverse gnodes) n (length gnodes) i 0)
   (while (< i n)
     (setq sa (nth i gnodes) j (1+ i))
@@ -2971,7 +3039,7 @@
     (setq i (1+ i))
   )
 
-  ;; 5a. 独立电缆井 (WELL): 按井外壁矩形范围自动吸附所有入井管道/电缆沟，入井+出井恰好计 1.0x 盘留!
+  ;; 5a. 独立电缆井 (WELL): 按井外壁矩形范围自动吸附所有入井管道/电缆沟，入井+出井计 1.0x 盘留
   (foreach w-it (qj:assoc-get "WELLS" scene nil)
     (setq wkv (nth 2 w-it) wpt (nth 3 w-it)
           wid    (qj:assoc-get "ID" wkv "DJ-01")
@@ -2983,6 +3051,7 @@
           wzone  (qj:assoc-get "ZONE" wkv "OUT"))
     (setq vid1 next-vid next-vid (1+ next-vid))
     (setq gnodes (append gnodes (list (list vid1 wpt wel wzone))))
+    (setq rad-map (qj:assoc-set vid1 (* 0.5 (max ww wl)) rad-map))
     (foreach gn gnodes
       (if (and (/= (car gn) vid1)
                (<= (qj:pt-box-dist (nth 1 gn) wpt (* 0.5 ww) (* 0.5 wl)) (+ *QJ-SNAP-TOL* 100.0)))
@@ -3006,10 +3075,10 @@
           nel2   (qj:parse-real (qj:assoc-get "EL2" nkv (qj:fmt nel1 2)) nel1)
           extra  (qj:parse-real (qj:assoc-get "EXTRA" nkv "0.0") 0.0)
           nzone  (qj:assoc-get "ZONE" nkv "1F"))
-    (setq vid1 (qj:_get-or-add-v npt nel1 nzone))
+    (setq vid1 (qj:_get-or-add-v npt nel1 nzone 0.0))
     (if (and (member ntype '("DROP" "TRANS")) (> (abs (- nel1 nel2)) *QJ-EL-TOL*))
       (progn
-        (setq vid2 (qj:_get-or-add-v npt nel2 nzone))
+        (setq vid2 (qj:_get-or-add-v npt nel2 nzone 0.0))
         (if (/= vid1 vid2)
           (setq adj (qj:add-edge adj vid1 vid2 "VERT"
                                  (if (/= portal "") portal (qj:assoc-get "ID" nkv "NODE"))
@@ -3050,8 +3119,20 @@
     (setq i (1+ i))
   )
 
-  ;; 6. 挂载全部电气设备 (按设备外框边缘净距 <= *QJ-ATTACH-TOL* 挂接，支持正交 L 形引出!)
-  (setq route-vid-limit next-vid eq-vmap nil)
+  ;; 5d. 统计每个路由顶点关联的系统集合 (防止强电电缆借弱电孤立点发生 EQ->C->EQ 弹跳!)
+  (setq route-vid-limit next-vid v-sys-map nil)
+  (foreach gn gnodes
+    (setq ed-lst (qj:assoc-get (car gn) adj nil) vsys nil)
+    (foreach ed ed-lst
+      (if (and (not (= (nth 1 ed) "VERT")) (not (member (nth 3 ed) vsys)))
+        (setq vsys (cons (nth 3 ed) vsys))
+      )
+    )
+    (setq v-sys-map (cons (cons (car gn) vsys) v-sys-map))
+  )
+
+  ;; 6. 挂载全部电气设备 (按外框边缘扣除廊道半宽净距 <= *QJ-ATTACH-TOL*，并继承路由顶点系统!)
+  (setq eq-vmap nil)
   (foreach eq-it (qj:assoc-get "EQS" scene nil)
     (setq eq-kv   (nth 2 eq-it)
           eq-pt   (nth 3 eq-it)
@@ -3067,13 +3148,20 @@
     (foreach gn gnodes
       (if (< (car gn) route-vid-limit)
         (progn
-          (setq d (qj:pt-box-dist (nth 1 gn) eq-pt eq-hw eq-hd))
+          (setq d (max 0.0 (- (qj:pt-box-dist (nth 1 gn) eq-pt eq-hw eq-hd)
+                              (qj:assoc-get (car gn) rad-map 0.0))))
           (if (<= d *QJ-ATTACH-TOL*)
             (progn
+              (setq vsys (qj:assoc-get (car gn) v-sys-map nil))
+              (setq attach-sys
+                (cond
+                  ((or (null vsys) (member "ALL" vsys) (> (length vsys) 1)) "ALL")
+                  (T (car vsys))
+                ))
               (setq drop-pts (qj:make-ortho-pts eq-pt (nth 1 gn))
                     drop-lh  (* 0.001 (qj:poly-total-len drop-pts)))
               (setq adj (qj:add-edge adj vid1 (car gn) "ATTACH"
-                                     (strcat "DROP-" eq-tag) "ALL"
+                                     (strcat "DROP-" eq-tag) attach-sys
                                      drop-lh (abs (- eq-el (nth 2 gn))) 0.0 drop-pts))
             )
           )
@@ -3082,27 +3170,79 @@
     )
   )
 
-  (list gnodes adj eq-vmap scene)
+  (list gnodes adj eq-vmap scene route-vid-limit)
 )
 
-;; 计算某台设备外框边缘到最近兼容路由的真实距离 (用于寻路失败精准诊断 & QJCHECK)
+(defun qj:build-graph (scene)
+  (qj:build-graph-ex scene nil)
+)
+
+;; BFS 连通可达集合 (cab-sys=nil 表示仅查物理几何连通性，绝不穿透无关中间设备!)
+(defun qj:bfs-reachable (adj start-v cab-sys route-vid-limit / queue visited cur ed to-v)
+  (setq queue (list start-v) visited (list start-v))
+  (while queue
+    (setq cur (car queue) queue (cdr queue))
+    (foreach ed (qj:assoc-get cur adj nil)
+      (setq to-v (nth 0 ed))
+      (if (and (not (member to-v visited))
+               (qj:sys-compat-p cab-sys (nth 3 ed)))
+        (progn
+          ;; 若到达另一台设备，标记其可达但不加入扩展队列，防止穿透无关设备!
+          (setq visited (cons to-v visited))
+          (if (< to-v route-vid-limit)
+            (setq queue (append queue (list to-v)))
+          )
+        )
+      )
+    )
+  )
+  visited
+)
+
+;; 查找两个不连通集合间最近的路由顶点对 (精确定位图面断口坐标与间距!)
+(defun qj:find-closest-break (gnodes set-a set-b route-vid-limit / gmap va vb ga gb best-d best-a best-b d)
+  (setq gmap nil best-d 1e18 best-a nil best-b nil)
+  (foreach gn gnodes (setq gmap (cons (cons (car gn) gn) gmap)))
+  (foreach va set-a
+    (if (< va route-vid-limit)
+      (progn
+        (setq ga (cdr (assoc va gmap)))
+        (foreach vb set-b
+          (if (< vb route-vid-limit)
+            (progn
+              (setq gb (cdr (assoc vb gmap))
+                    d  (qj:dist2d (nth 1 ga) (nth 1 gb)))
+              (if (< d best-d)
+                (setq best-d d best-a ga best-b gb)
+              )
+            )
+          )
+        )
+      )
+    )
+  )
+  (if (and best-a best-b) (list best-d (nth 1 best-a) (nth 1 best-b) (nth 2 best-a) (nth 2 best-b)) nil)
+)
+
+;; 计算某台设备外框边缘到最近兼容路由的真实距离 (扣除桥架/沟半宽与井半宽，与 build-graph 100% 一致!)
 (defun qj:nearest-route-dist-for-eq (eq-it scene cab-sys / eq-pt eq-kv eq-hw eq-hd best-d best-pt best-name
-                                                           pair it kv pts n i proj d wpt ww wl)
+                                                           pair it kv pts n i proj d w wpt ww wl)
   (setq eq-pt (nth 3 eq-it) eq-kv (nth 2 eq-it)
         eq-hw (* 0.5 (qj:parse-real (qj:assoc-get "W" eq-kv (qj:fmt (nth 4 eq-it) 0)) (nth 4 eq-it)))
         eq-hd (* 0.5 (qj:parse-real (qj:assoc-get "D" eq-kv (qj:fmt (nth 5 eq-it) 0)) (nth 5 eq-it)))
         best-d 1e18 best-pt nil best-name "")
-  (foreach pair (list (cons "TRAYS" "桥架") (cons "TRENCHS" "电缆沟") (cons "PIPES" "埋管"))
-    (foreach it (qj:assoc-get (car pair) scene nil)
-      (setq kv (nth 2 it) pts (nth 3 it))
+  (foreach pair (list (list "TRAYS" "桥架" "W") (list "TRENCHS" "电缆沟" "W") (list "PIPES" "埋管" "DN"))
+    (foreach it (qj:assoc-get (nth 0 pair) scene nil)
+      (setq kv (nth 2 it) pts (nth 3 it)
+            w  (qj:parse-real (qj:assoc-get (nth 2 pair) kv "50") 50.0))
       (if (or (null cab-sys) (qj:sys-compat-p cab-sys (qj:assoc-get "SYS" kv "ALL")))
         (progn
           (setq n (length pts) i 0)
           (while (< i (1- n))
             (setq proj (qj:pt-seg-proj eq-pt (nth i pts) (nth (1+ i) pts))
-                  d    (qj:pt-box-dist (nth 2 proj) eq-pt eq-hw eq-hd))
+                  d    (max 0.0 (- (qj:pt-box-dist (nth 2 proj) eq-pt eq-hw eq-hd) (* 0.5 w))))
             (if (< d best-d)
-              (setq best-d d best-pt (nth 2 proj) best-name (strcat (cdr pair) " " (qj:assoc-get "ID" kv "")))
+              (setq best-d d best-pt (nth 2 proj) best-name (strcat (nth 1 pair) " " (qj:assoc-get "ID" kv "")))
             )
             (setq i (1+ i))
           )
@@ -3126,9 +3266,9 @@
   (list best-d best-pt best-name)
 )
 
-;; 单段加权 Dijkstra 寻路
-(defun qj:dijkstra-single (gnodes adj start-v goal-v cab-sys avoid-ids / dist prev visited cur best-d
-                                                                         ed to-v mode rid sys lh lv ex wcost ndist path u pe)
+;; 单段加权 Dijkstra 寻路 (严禁穿透无关中间设备顶点!)
+(defun qj:dijkstra-single (gnodes adj start-v goal-v cab-sys avoid-ids route-vid-limit
+                           / dist prev visited cur best-d ed to-v mode rid sys lh lv ex wcost ndist path u pe)
   (if (= start-v goal-v)
     '()
     (progn
@@ -3140,6 +3280,7 @@
           (setq to-v (nth 0 ed) mode (nth 1 ed) rid (nth 2 ed) sys (nth 3 ed)
                 lh   (nth 4 ed) lv   (nth 5 ed) ex  (nth 6 ed))
           (if (and (not (member to-v visited))
+                   (or (< to-v route-vid-limit) (= to-v goal-v))
                    (qj:sys-compat-p cab-sys sys)
                    (not (member (strcase rid) avoid-ids)))
             (progn
@@ -3201,7 +3342,7 @@
       (setq n (sslength ss) i 0)
       (while (< i n)
         (setq e (ssname ss i) kv (qj:read-kv e))
-        (if (and (= (qj:assoc-get "KIND" kv "") "CABLE")
+        (if (and (member (qj:assoc-get "KIND" kv "") '("CABLE" "VDROP"))
                  (= (strcase (qj:assoc-get "CID" kv "")) (strcase cid)))
           (progn (entdel e) (setq cnt (1+ cnt)))
         )
@@ -3212,16 +3353,18 @@
   cnt
 )
 
-;; 完整路由一条电缆并写入 DWG (支持桥架/电缆沟/电缆井/埋管/竖井/正交引出 + 精准失败诊断!)
+;; 完整路由一条电缆并写入 DWG (支持桥架/电缆沟/电缆井/埋管/竖井/正交引出 + BFS 精准断口定位!)
 (defun qj:route-and-draw-cable (graph cid from-tag to-tag cab-sys spec cnt od via-vlist avoid-ids locked-flag
-                                / gnodes adj eq-vmap scene feq teq fv tv waypoints full-edges i w1 w2 seg-e ok
+                                / gnodes adj eq-vmap scene rv-lim feq teq fv tv waypoints full-edges i w1 w2 seg-e ok
                                   l-tray l-trench l-pipe l-vert l-drop l-well l-term-f l-term-t l-net l-single l-total
                                   rids prev-rid ed mode rid pts chains cur-chain pt-it
-                                  path-str c-ents seg-idx seg-n kv ent fkv tkv diag-f diag-t drop-rec)
+                                  path-str c-ents seg-idx seg-n kv ent fkv tkv diag-f diag-t drop-rec
+                                  reach-f reach-t phys-f brk)
   (setq gnodes  (nth 0 graph)
         adj     (nth 1 graph)
         eq-vmap (nth 2 graph)
         scene   (nth 3 graph)
+        rv-lim  (nth 4 graph)
         feq     (assoc (strcase from-tag) eq-vmap)
         teq     (assoc (strcase to-tag)   eq-vmap))
   (if (or (null feq) (null teq))
@@ -3237,39 +3380,52 @@
             full-edges nil ok T i 0)
       (while (and ok (< i (1- (length waypoints))))
         (setq w1 (nth i waypoints) w2 (nth (1+ i) waypoints))
-        (setq seg-e (qj:dijkstra-single gnodes adj w1 w2 cab-sys avoid-ids))
+        (setq seg-e (qj:dijkstra-single gnodes adj w1 w2 cab-sys avoid-ids rv-lim))
         (if (null seg-e) (setq ok nil) (setq full-edges (append full-edges seg-e)))
         (setq i (1+ i))
       )
       (if (not ok)
         (progn
-          ;; 精准诊断失败原因并在 QJ_CHECK 标示缺口
-          (setq diag-f (qj:nearest-route-dist-for-eq (nth 2 feq) scene cab-sys)
-                diag-t (qj:nearest-route-dist-for-eq (nth 2 teq) scene cab-sys))
+          ;; BFS 精准诊断失败原因并在 QJ_CHECK 标出确切断口/系统阻断点!
+          (setq diag-f  (qj:nearest-route-dist-for-eq (nth 2 feq) scene cab-sys)
+                diag-t  (qj:nearest-route-dist-for-eq (nth 2 teq) scene cab-sys)
+                reach-f (qj:bfs-reachable adj fv cab-sys rv-lim)
+                reach-t (qj:bfs-reachable adj tv cab-sys rv-lim)
+                phys-f  (qj:bfs-reachable adj fv nil rv-lim))
           (princ (strcat "\n[无法连通] 电缆 " cid " (" from-tag " -> " to-tag ", 系统=" cab-sys "):"))
           (cond
-            ((> (nth 0 diag-f) *QJ-ATTACH-TOL*)
-             (princ (strcat "\n  原因: 起点 [" from-tag "] 外框距最近兼容路由(" (nth 2 diag-f) ") "
-                            (qj:fmt (* 0.001 (nth 0 diag-f)) 2) " m > 当前自动上桥阈值 "
-                            (qj:fmt (* 0.001 *QJ-ATTACH-TOL*) 2) " m！建议用 QJPIPE 补画埋管或调大 QJSET 阈值。"))
-             (if (nth 1 diag-f)
-               (progn
-                 (qj:draw-circle (nth 3 (nth 2 feq)) (* 4.0 *QJ-SCALE*) "QJ_CHECK" 1 (list (cons "KIND" "TRACE_GFX")))
-                 (qj:draw-line (nth 3 (nth 2 feq)) (nth 1 diag-f) "QJ_CHECK" 1 (list (cons "KIND" "TRACE_GFX")))
-               )
-             ))
-            ((> (nth 0 diag-t) *QJ-ATTACH-TOL*)
-             (princ (strcat "\n  原因: 终点 [" to-tag "] 外框距最近兼容路由(" (nth 2 diag-t) ") "
-                            (qj:fmt (* 0.001 (nth 0 diag-t)) 2) " m > 当前自动上桥阈值 "
-                            (qj:fmt (* 0.001 *QJ-ATTACH-TOL*) 2) " m！建议用 QJPIPE 补画埋管或调大 QJSET 阈值。"))
-             (if (nth 1 diag-t)
-               (progn
-                 (qj:draw-circle (nth 3 (nth 2 teq)) (* 4.0 *QJ-SCALE*) "QJ_CHECK" 1 (list (cons "KIND" "TRACE_GFX")))
-                 (qj:draw-line (nth 3 (nth 2 teq)) (nth 1 diag-t) "QJ_CHECK" 1 (list (cons "KIND" "TRACE_GFX")))
-               )
-             ))
+            ((<= (length reach-f) 1)
+             (princ (strcat "\n  原因: 起点 [" from-tag "] 未接入任何 [" cab-sys "] 兼容路由！最近兼容路由("
+                            (nth 2 diag-f) ") 距外框 " (qj:fmt (* 0.001 (nth 0 diag-f)) 2)
+                            " m (阈值 " (qj:fmt (* 0.001 *QJ-ATTACH-TOL*) 2) " m)。"))
+             (qj:draw-circle (nth 3 (nth 2 feq)) (* 4.0 *QJ-SCALE*) "QJ_CHECK" 1 (list (cons "KIND" "TRACE_GFX")))
+             (if (nth 1 diag-f) (qj:draw-line (nth 3 (nth 2 feq)) (nth 1 diag-f) "QJ_CHECK" 1 (list (cons "KIND" "TRACE_GFX")))))
+            ((<= (length reach-t) 1)
+             (princ (strcat "\n  原因: 终点 [" to-tag "] 未接入任何 [" cab-sys "] 兼容路由！最近兼容路由("
+                            (nth 2 diag-t) ") 距外框 " (qj:fmt (* 0.001 (nth 0 diag-t)) 2)
+                            " m (阈值 " (qj:fmt (* 0.001 *QJ-ATTACH-TOL*) 2) " m)。"))
+             (qj:draw-circle (nth 3 (nth 2 teq)) (* 4.0 *QJ-SCALE*) "QJ_CHECK" 1 (list (cons "KIND" "TRACE_GFX")))
+             (if (nth 1 diag-t) (qj:draw-line (nth 3 (nth 2 teq)) (nth 1 diag-t) "QJ_CHECK" 1 (list (cons "KIND" "TRACE_GFX")))))
+            ((member tv phys-f)
+             (princ (strcat "\n  原因: 物理路由已连通，但被【强弱电系统隔离】阻断！沿途有桥架/埋管不是 [" cab-sys "] 或 [ALL] 系统。"))
+             (princ "\n  建议: 用 QJEDIT 检查并统一沿途路由系统类别，或在 QJSET 关闭严格系统隔离。"))
             (T
-             (princ "\n  原因: 起止设备均已接入路由，但中间存在路由断口、未配对跨层竖井或强弱电系统隔离！请运行 QJCHECK 体检。"))
+             (setq brk (qj:find-closest-break gnodes reach-f reach-t rv-lim))
+             (if brk
+               (progn
+                 (princ (strcat "\n  原因: 中间路由存在物理断口！两段路由最近断口相距 "
+                                (qj:fmt (* 0.001 (nth 0 brk)) 2) " m (标高 "
+                                (qj:fmt-el (nth 3 brk)) " vs " (qj:fmt-el (nth 4 brk)) ")，已在图面红圈标出！"))
+                 (qj:draw-circle (nth 1 brk) (* 3.5 *QJ-SCALE*) "QJ_CHECK" 1 (list (cons "KIND" "TRACE_GFX")))
+                 (qj:draw-circle (nth 2 brk) (* 3.5 *QJ-SCALE*) "QJ_CHECK" 1 (list (cons "KIND" "TRACE_GFX")))
+                 (qj:draw-line (nth 1 brk) (nth 2 brk) "QJ_CHECK" 1 (list (cons "KIND" "TRACE_GFX")))
+                 (qj:draw-mtext (list (* 0.5 (+ (car (nth 1 brk)) (car (nth 2 brk))))
+                                      (+ (* 0.5 (+ (cadr (nth 1 brk)) (cadr (nth 2 brk)))) (* 1.5 *QJ-TXT-H*)))
+                                (strcat "断口:" (qj:fmt (* 0.001 (nth 0 brk)) 2) "m")
+                                (* 0.9 *QJ-TXT-H*) 0.0 "QJ_CHECK" 1 8 (list (cons "KIND" "TRACE_GFX")))
+               )
+               (princ "\n  原因: 起止设备位于互不连通的两张子网 (如跨楼层未配对相同 PORTAL 竖井)，请运行 QJCHECK 查看。")
+             ))
           )
           nil
         )
@@ -3289,7 +3445,7 @@
             )
             (setq l-vert (+ l-vert (nth 5 ed))
                   l-well (+ l-well (nth 6 ed)))
-            (if (and (/= rid "") (/= rid "VERT") (/= rid prev-rid) (not (qj:str-find rid "DROP-")))
+            (if (and (/= rid "") (/= rid "VERT") (/= rid "JUNC") (/= rid prev-rid) (not (qj:str-find rid "DROP-")))
               (setq rids (cons rid rids) prev-rid rid)
             )
             ;; 组装连续 2D 折线 (支持 3 点正交 L 形引出段与跨楼层断链!)
@@ -3301,7 +3457,7 @@
               (progn
                 (if (null cur-chain)
                   (setq cur-chain pts)
-                  (if (< (qj:dist2d (last cur-chain) (car pts)) (+ *QJ-SNAP-TOL* 100.0))
+                  (if (< (qj:dist2d (last cur-chain) (car pts)) (+ *QJ-SNAP-TOL* 250.0))
                     (foreach pt-it (cdr pts)
                       (if (> (qj:dist2d (last cur-chain) pt-it) 1.0)
                         (setq cur-chain (append cur-chain (list pt-it)))
@@ -4224,11 +4380,16 @@
   )
 )
 
-(defun qj:nearest-graph-v (gnodes pt / best-v best-d gn d)
+;; 查找离点 pt 最近的真实路由顶点 vid (严格排除设备顶点 >= rv-lim!)
+(defun qj:nearest-graph-v (gnodes pt rv-lim / best-v best-d gn d)
   (setq best-v nil best-d 1e18)
   (foreach gn gnodes
-    (setq d (qj:dist2d pt (nth 1 gn)))
-    (if (< d best-d) (setq best-d d best-v (car gn)))
+    (if (< (car gn) rv-lim)
+      (progn
+        (setq d (qj:dist2d pt (nth 1 gn)))
+        (if (< d best-d) (setq best-d d best-v (car gn)))
+      )
+    )
   )
   best-v
 )
@@ -4248,13 +4409,14 @@
           (if (and ttag (/= (strcase ftag) (strcase ttag)))
             (if (qj:dlg-link ftag ttag)
               (progn
-                (princ "\n正在构建 2.5D 拓扑图并执行自动寻路...")
-                (setq graph (qj:build-graph scene) via-v nil)
+                (setq via-p nil via-v nil)
                 (if *QJ-CAB-VIA*
-                  (progn
-                    (setq via-p (getpoint "\n请在图上点选必经桥架/电缆沟/电缆井/埋管位置: "))
-                    (if via-p (setq via-v (list (qj:nearest-graph-v (nth 0 graph) via-p))))
-                  )
+                  (setq via-p (getpoint "\n请在图上点选必经桥架/电缆沟/电缆井/埋管位置: "))
+                )
+                (princ "\n正在构建 2.5D 拓扑图并执行自动寻路...")
+                (setq graph (qj:build-graph-ex scene (if via-p (list (qj:pt2d via-p)) nil)))
+                (if via-p
+                  (setq via-v (list (qj:nearest-graph-v (nth 0 graph) via-p (nth 4 graph))))
                 )
                 (setq res (qj:route-and-draw-cable
                             graph *QJ-CAB-ID* ftag ttag *QJ-CAB-SYS* *QJ-CAB-SPEC*
@@ -4352,27 +4514,38 @@
   (princ)
 )
 
-;; 10.19 QJCHECK — 全图一键连通性与工程健康体检
-(defun c:QJCHECK (/ scene eqs trays trenchs pipes wells fills
-                    iso-cnt dup-cnt gap-cnt ov-cnt seen-tags eq-it kv tag diag pt lpt
-                    endpts it pts n i j pa pb d f lim-pct)
+;; 10.19 QJCHECK — 全图真实拓扑连通性与工程健康体检 (含 BFS 连通分区 + 系统隔离 + 竖井配对!)
+(defun c:QJCHECK (/ scene graph gnodes adj eq-vmap rv-lim
+                    eqs trays trenchs pipes wells nodes fills
+                    iso-cnt dup-cnt gap-cnt ov-cnt comp-cnt riser-cnt sys-split-cnt
+                    seen-tags eq-it kv tag diag pt lpt
+                    endpts it pts n i j pa pb d f lim-pct
+                    att-eqs visited-eqs comps cur-eq cur-v reach comp-tags comp-vs
+                    c1 c2 brk portal-map pkey pcnt sys-comps sys-reach)
   (qj:begin-tx)
   (qj:init-env)
   (qj:delete-by-kind "TRACE_GFX")
-  (setq scene (qj:scan-scene)
+  (setq scene   (qj:scan-scene)
+        graph   (qj:build-graph scene)
+        gnodes  (nth 0 graph)
+        adj     (nth 1 graph)
+        eq-vmap (nth 2 graph)
+        rv-lim  (nth 4 graph)
         eqs     (qj:assoc-get "EQS" scene nil)
         trays   (qj:assoc-get "TRAYS" scene nil)
         trenchs (qj:assoc-get "TRENCHS" scene nil)
         pipes   (qj:assoc-get "PIPES" scene nil)
         wells   (qj:assoc-get "WELLS" scene nil)
+        nodes   (qj:assoc-get "NODES" scene nil)
         fills   (qj:calc-tray-fills scene)
-        iso-cnt 0 dup-cnt 0 gap-cnt 0 ov-cnt 0 seen-tags nil)
+        iso-cnt 0 dup-cnt 0 gap-cnt 0 ov-cnt 0 comp-cnt 0 riser-cnt 0 sys-split-cnt 0
+        seen-tags nil att-eqs nil)
 
   (princ "\n=====================================================================")
-  (princ "\n  QJCHECK 全图路由连通性与工程健康体检报告")
+  (princ "\n  QJCHECK 全图真实 2.5D 拓扑连通性与工程健康体检报告")
   (princ "\n=====================================================================")
 
-  ;; 1. 检查孤岛设备 & 重复位号
+  ;; 1. 检查孤岛设备 (直接按真实图邻接表判定，与 QJLINK 100% 一致!) & 重复位号
   (foreach eq-it eqs
     (setq kv (nth 2 eq-it) tag (strcase (qj:assoc-get "TAG" kv "")) pt (nth 3 eq-it))
     (if (member tag seen-tags)
@@ -4385,10 +4558,11 @@
       )
       (setq seen-tags (cons tag seen-tags))
     )
-    (setq diag (qj:nearest-route-dist-for-eq eq-it scene nil))
-    (if (> (nth 0 diag) *QJ-ATTACH-TOL*)
+    (setq cur-eq (assoc tag eq-vmap))
+    (if (or (null cur-eq) (null (qj:assoc-get (nth 1 cur-eq) adj nil)))
       (progn
-        (setq iso-cnt (1+ iso-cnt))
+        (setq iso-cnt (1+ iso-cnt)
+              diag (qj:nearest-route-dist-for-eq eq-it scene nil))
         (qj:draw-circle pt (* 3.8 *QJ-SCALE*) "QJ_CHECK" 1 (list (cons "KIND" "TRACE_GFX")))
         (if (nth 1 diag) (qj:draw-line pt (nth 1 diag) "QJ_CHECK" 1 (list (cons "KIND" "TRACE_GFX"))))
         (setq lpt (list (car pt) (- (cadr pt) (* 4.5 *QJ-SCALE*))))
@@ -4397,10 +4571,120 @@
         (princ (strcat "\n  [孤岛设备] " tag " 外框距最近路由(" (nth 2 diag) ") "
                        (qj:fmt (* 0.001 (nth 0 diag)) 2) " m > 阈值 " (qj:fmt (* 0.001 *QJ-ATTACH-TOL*) 2) " m"))
       )
+      (setq att-eqs (cons cur-eq att-eqs))
     )
   )
 
-  ;; 2. 检查疑似近距未接通断口 (*QJ-SNAP-TOL* < d <= 650mm)
+  ;; 2. 真实图 BFS 物理连通分区分析 (检测哪些已上桥设备彼此之间存在物理断口!)
+  (setq visited-eqs nil comps nil)
+  (foreach cur-eq att-eqs
+    (setq cur-v (nth 1 cur-eq))
+    (if (not (member cur-v visited-eqs))
+      (progn
+        (setq reach (qj:bfs-reachable adj cur-v nil rv-lim)
+              comp-tags nil)
+        (foreach other-eq att-eqs
+          (if (member (nth 1 other-eq) reach)
+            (setq visited-eqs (cons (nth 1 other-eq) visited-eqs)
+                  comp-tags   (cons (car other-eq) comp-tags))
+          )
+        )
+        (setq comps (cons (list comp-tags reach) comps))
+      )
+    )
+  )
+  (if (> (length comps) 1)
+    (progn
+      (setq comp-cnt (1- (length comps)) i 1)
+      (princ (strcat "\n  [路由断连] 检测到 " (itoa (length comps)) " 个互不连通的物理子网:"))
+      (foreach c1 comps
+        (princ (strcat "\n    • 子网 #" (itoa i) " (" (itoa (length (car c1))) " 台设备): " (qj:join (car c1) ", ")))
+        (setq i (1+ i))
+      )
+      ;; 找出每对相邻子网间最近断口并在图上标红圈!
+      (setq c1 (nth 0 comps) i 1)
+      (while (< i (length comps))
+        (setq c2 (nth i comps)
+              brk (qj:find-closest-break gnodes (cadr c1) (cadr c2) rv-lim))
+        (if brk
+          (progn
+            (princ (strcat "\n    >> 最近断口 #" (itoa i) ": 相距 " (qj:fmt (* 0.001 (nth 0 brk)) 2)
+                           " m (标高 " (qj:fmt-el (nth 3 brk)) " vs " (qj:fmt-el (nth 4 brk)) ")，已红圈标出！"))
+            (qj:draw-circle (nth 1 brk) (* 3.5 *QJ-SCALE*) "QJ_CHECK" 1 (list (cons "KIND" "TRACE_GFX")))
+            (qj:draw-circle (nth 2 brk) (* 3.5 *QJ-SCALE*) "QJ_CHECK" 1 (list (cons "KIND" "TRACE_GFX")))
+            (qj:draw-line (nth 1 brk) (nth 2 brk) "QJ_CHECK" 1 (list (cons "KIND" "TRACE_GFX")))
+            (qj:draw-mtext (list (* 0.5 (+ (car (nth 1 brk)) (car (nth 2 brk))))
+                                 (+ (* 0.5 (+ (cadr (nth 1 brk)) (cadr (nth 2 brk)))) (* 1.5 *QJ-TXT-H*)))
+                           (strcat "路由断口:" (qj:fmt (* 0.001 (nth 0 brk)) 2) "m")
+                           (* 0.9 *QJ-TXT-H*) 0.0 "QJ_CHECK" 1 8 (list (cons "KIND" "TRACE_GFX")))
+          )
+        )
+        (setq i (1+ i))
+      )
+    )
+  )
+
+  ;; 2b. 检查强电 (P) 严格系统隔离是否导致物理相连却逻辑断连
+  (if (and *QJ-STRICT-SYS* (= (length comps) 1) (> (length att-eqs) 1))
+    (progn
+      (setq visited-eqs nil sys-comps nil)
+      (foreach cur-eq att-eqs
+        (setq cur-v (nth 1 cur-eq))
+        (if (not (member cur-v visited-eqs))
+          (progn
+            (setq sys-reach (qj:bfs-reachable adj cur-v "P" rv-lim)
+                  comp-tags nil)
+            (foreach other-eq att-eqs
+              (if (member (nth 1 other-eq) sys-reach)
+                (setq visited-eqs (cons (nth 1 other-eq) visited-eqs)
+                      comp-tags   (cons (car other-eq) comp-tags))
+              )
+            )
+            (if (> (length sys-reach) 1)
+              (setq sys-comps (cons comp-tags sys-comps))
+            )
+          )
+        )
+      )
+      (if (> (length sys-comps) 1)
+        (progn
+          (setq sys-split-cnt (1- (length sys-comps)))
+          (princ "\n  [系统隔离提示] 全图物理路由相连，但在强电(P)系统隔离下被拆分为多个分区:")
+          (setq i 1)
+          (foreach c1 sys-comps
+            (princ (strcat "\n    • 强电(P)分区 #" (itoa i) ": " (qj:join c1 ", ")))
+            (setq i (1+ i))
+          )
+          (princ "\n    >> 请检查中间桥架/埋管是否误设为弱电(C)/消防(E)，或用 QJEDIT 统一系统类别。")
+        )
+      )
+    )
+  )
+
+  ;; 3. 检查单端未配对跨层竖井 (RISER)
+  (setq portal-map nil)
+  (foreach it nodes
+    (setq kv (nth 2 it))
+    (if (= (strcase (qj:assoc-get "NTYPE" kv "")) "RISER")
+      (progn
+        (setq pkey (strcase (qj:assoc-get "PORTAL" kv "")))
+        (if (/= pkey "")
+          (setq portal-map (qj:assoc-set pkey (cons (nth 3 it) (qj:assoc-get pkey portal-map nil)) portal-map))
+        )
+      )
+    )
+  )
+  (foreach it portal-map
+    (if (< (length (cdr it)) 2)
+      (progn
+        (setq riser-cnt (1+ riser-cnt) pt (car (cdr it)))
+        (qj:draw-circle pt (* 3.2 *QJ-SCALE*) "QJ_CHECK" 30 (list (cons "KIND" "TRACE_GFX")))
+        (princ (strcat "\n  [单端竖井] 跨层竖井 [" (car it) "] 仅找到 1 处，缺少配对楼层竖井！"))
+      )
+    )
+  )
+
+  ;; 4. 检查疑似近距未接通断口 (*QJ-SNAP-TOL* < d <= 650mm)
   (setq endpts nil)
   (foreach lst (list trays trenchs pipes)
     (foreach it lst
@@ -4433,7 +4717,7 @@
     (setq i (1+ i))
   )
 
-  ;; 3. 检查桥架填充率超载
+  ;; 5. 检查桥架填充率超载
   (foreach f fills
     (setq lim-pct (if (= (nth 5 f) "C") 50.0 40.0))
     (if (> (nth 4 f) lim-pct)
@@ -4444,10 +4728,11 @@
     )
   )
 
-  (princ (strcat "\n>> 体检汇总: 孤岛设备=" (itoa iso-cnt) " | 重复位号=" (itoa dup-cnt)
-                 " | 疑似近距断口=" (itoa gap-cnt) " | 超载桥架=" (itoa ov-cnt)))
-  (if (= (+ iso-cnt dup-cnt gap-cnt ov-cnt) 0)
-    (princ "\n>> 全图拓扑与设备检查 100% 通过！")
+  (princ (strcat "\n>> 体检汇总: 孤岛设备=" (itoa iso-cnt) " | 物理断连子网=" (itoa comp-cnt)
+                 " | 系统隔离拆分=" (itoa sys-split-cnt) " | 单端竖井=" (itoa riser-cnt)
+                 " | 重复位号=" (itoa dup-cnt) " | 疑似端头断口=" (itoa gap-cnt) " | 超载桥架=" (itoa ov-cnt)))
+  (if (= (+ iso-cnt comp-cnt sys-split-cnt riser-cnt dup-cnt gap-cnt ov-cnt) 0)
+    (princ "\n>> 全图 2.5D 拓扑与设备检查 100% 通过！")
     (princ "\n>> 异常点已在 QJ_CHECK 层高亮圈出，修复后可运行 QJCLEAN T 一键清除红圈。")
   )
   (princ "\n=====================================================================")
@@ -4577,7 +4862,7 @@
                 spec (qj:assoc-get "SPEC" kv "")
                 cnt (qj:parse-int (qj:assoc-get "CNT" kv "1") 1)
                 od  (qj:parse-real (qj:assoc-get "OD" kv "20.0") 20.0)
-                scene (qj:scan-scene) graph (qj:build-graph scene)
+                scene (qj:scan-scene)
                 via-v nil avoid-ids nil)
           (initget "Via Avoid Unlock")
           (setq opt (getkword "\n改道方式 [必经点(V)/避开某段(A)/解除锁定并自动重算(U)] <V>: "))
@@ -4585,9 +4870,11 @@
           (cond
             ((= opt "Via")
              (setq via-p (getpoint "\n请点选必经桥架/电缆沟/电缆井/埋管位置: "))
-             (if via-p (setq via-v (list (qj:nearest-graph-v (nth 0 graph) via-p))))
+             (setq graph (qj:build-graph-ex scene (if via-p (list (qj:pt2d via-p)) nil)))
+             (if via-p (setq via-v (list (qj:nearest-graph-v (nth 0 graph) via-p (nth 4 graph)))))
              (setq res (qj:route-and-draw-cable graph cid ftag ttag sys spec cnt od via-v nil T)))
             ((= opt "Avoid")
+             (setq graph (qj:build-graph scene))
              (setq ban-sel (entsel "\n请点选禁止通行的桥架/电缆沟/埋管: "))
              (if ban-sel
                (progn
@@ -4602,6 +4889,7 @@
              )
              (setq res (qj:route-and-draw-cable graph cid ftag ttag sys spec cnt od nil avoid-ids T)))
             ((= opt "Unlock")
+             (setq graph (qj:build-graph scene))
              (setq res (qj:route-and-draw-cable graph cid ftag ttag sys spec cnt od nil nil nil)))
           )
           (if res (qj:highlight-cable cid))
@@ -4611,6 +4899,26 @@
   )
   (qj:end-tx)
   (princ)
+)
+
+;; 辅助: 刷新单条路由实体的侧旁标注
+(defun qj:refresh-ent-label (ent / hdl ss n i se skv)
+  (setq hdl (qj:ent-handle ent)
+        ss  (qj:ssget-curtab (list (list -3 (list *QJ-APP*)))))
+  (if ss
+    (progn
+      (setq n (sslength ss) i 0)
+      (while (< i n)
+        (setq se (ssname ss i) skv (qj:read-kv se))
+        (if (and (= (qj:assoc-get "KIND" skv "") "LABEL")
+                 (= (qj:assoc-get "PARENT" skv "") hdl))
+          (entdel se)
+        )
+        (setq i (1+ i))
+      )
+    )
+  )
+  (qj:make-route-label ent)
 )
 
 ;; 10.23 QJEDIT — 修改已有桥架/电缆沟/电缆井/埋管规格与标高并联动重建
@@ -4643,7 +4951,8 @@
                                 (cons "BEND" *QJ-TRAY-BEND*)))
              (qj:write-kv e new-kv)
              (qj:rebuild-all-corridor-gfx)
-             (princ (strcat "\n[QJEDIT] 已更新桥架 " (qj:assoc-get "ID" kv "") " 并重建双线与配件。"))
+             (qj:refresh-ent-label e)
+             (princ (strcat "\n[QJEDIT] 已更新桥架 " (qj:assoc-get "ID" kv "") " 并重建双线、配件与标注。"))
            )
          ))
         ((= kind "TRENCH")
@@ -4663,7 +4972,8 @@
                                 (cons "ZONE" *QJ-TR-ZONE*) (cons "ALIGN" (qj:assoc-get "ALIGN" kv "C")) (cons "BEND" "M")))
              (qj:write-kv e new-kv)
              (qj:rebuild-all-corridor-gfx)
-             (princ (strcat "\n[QJEDIT] 已更新电缆沟 " (qj:assoc-get "ID" kv "") " 并重建双线与配件。"))
+             (qj:refresh-ent-label e)
+             (princ (strcat "\n[QJEDIT] 已更新电缆沟 " (qj:assoc-get "ID" kv "") " 并重建双线、配件与标注。"))
            )
          ))
         ((= kind "WELL")
@@ -4722,7 +5032,8 @@
              (qj:write-kv e new-kv)
              (setq ed (entget e))
              (entmod (subst (cons 8 (qj:lay-pipe-layer *QJ-PIPE-LAY*)) (assoc 8 ed) ed))
-             (princ (strcat "\n[QJEDIT] 已更新埋管 " (qj:assoc-get "ID" kv "") " 属性与图层。"))
+             (qj:refresh-ent-label e)
+             (princ (strcat "\n[QJEDIT] 已更新埋管 " (qj:assoc-get "ID" kv "") " 属性、图层与标注。"))
            )
          ))
         (T (princ "\n[提示] 选中的图元不是 QJ 桥架、电缆沟、电缆井或埋管。"))
