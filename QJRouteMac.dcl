@@ -1,5 +1,5 @@
 // ============================================================================
-// QJRouteMac.dcl — macOS AutoCAD 电气桥架、埋管与电缆自动敷设全中文面板 (Phase 1)
+// QJRouteMac.dcl — macOS AutoCAD 电气桥架、电缆沟、电缆井、埋管与电缆自动敷设面板 (v1.1)
 // 配套文件: QJRouteMac.lsp (请放在同一目录或 AutoCAD 支持文件搜索路径中)
 // 编码: UTF-8 (无 BOM, LF)
 // ============================================================================
@@ -65,7 +65,7 @@ qj_tray_dlg : dialog {
       }
       : toggle {
         key = "tg_label";
-        label = "绘制后自动添加规格标高标注";
+        label = "绘制后自动添加侧旁防遮挡标注";
       }
     }
   }
@@ -87,8 +87,155 @@ qj_tray_dlg : dialog {
   ok_cancel;
 }
 
+qj_trench_dlg : dialog {
+  label = "电缆沟绘制与转换参数设置 (QJTRENCH / QJ2TRENCH)";
+  : boxed_column {
+    label = "系统兼容与常用沟体规格";
+    : popup_list {
+      key = "pop_sys";
+      label = "允许敷设系统:";
+      edit_width = 34;
+    }
+    : popup_list {
+      key = "pop_preset";
+      label = "常用沟体规格:";
+      edit_width = 34;
+    }
+  }
+  : boxed_column {
+    label = "沟体尺寸与标高 (可手工修改)";
+    : row {
+      : edit_box {
+        key = "ed_w";
+        label = "沟宽 W (mm):";
+        edit_width = 8;
+        edit_limit = 16;
+      }
+      : edit_box {
+        key = "ed_h";
+        label = "沟深 H (mm):";
+        edit_width = 8;
+        edit_limit = 16;
+      }
+    }
+    : row {
+      : edit_box {
+        key = "ed_el1";
+        label = "起点沟底 EL1 (m):";
+        edit_width = 8;
+        edit_limit = 16;
+      }
+      : edit_box {
+        key = "ed_el2";
+        label = "终点沟底 EL2 (m):";
+        edit_width = 8;
+        edit_limit = 16;
+      }
+    }
+    : row {
+      : edit_box {
+        key = "ed_tiers";
+        label = "支架层数:";
+        edit_width = 6;
+        edit_limit = 8;
+      }
+      : edit_box {
+        key = "ed_zone";
+        label = "区域 Zone:";
+        edit_width = 12;
+        edit_limit = 24;
+      }
+    }
+    : toggle {
+      key = "tg_label";
+      label = "绘制后自动添加侧旁防遮挡标注";
+    }
+  }
+  : boxed_radio_row {
+    key = "rg_align";
+    label = "放线基准";
+    : radio_button { key = "rb_al_c"; label = "中心线"; }
+    : radio_button { key = "rb_al_l"; label = "左边线"; }
+    : radio_button { key = "rb_al_r"; label = "右边线"; }
+  }
+  ok_cancel;
+}
+
+qj_well_dlg : dialog {
+  label = "电缆井 / 手孔井布置参数设置 (QJWELL)";
+  : boxed_column {
+    label = "井型预设与编号";
+    : popup_list {
+      key = "pop_wpreset";
+      label = "常用井型预设:";
+      edit_width = 36;
+    }
+    : row {
+      : edit_box {
+        key = "ed_wid";
+        label = "电缆井编号:";
+        edit_width = 12;
+        edit_limit = 24;
+      }
+      : popup_list {
+        key = "pop_sys";
+        label = "允许系统:";
+        edit_width = 16;
+      }
+    }
+  }
+  : boxed_column {
+    label = "井体外形尺寸 (支持自由手动修改)";
+    : row {
+      : edit_box {
+        key = "ed_ww";
+        label = "井宽 W (mm):";
+        edit_width = 8;
+        edit_limit = 16;
+      }
+      : edit_box {
+        key = "ed_wl";
+        label = "井长 L (mm):";
+        edit_width = 8;
+        edit_limit = 16;
+      }
+      : edit_box {
+        key = "ed_wh";
+        label = "井深 H (mm):";
+        edit_width = 8;
+        edit_limit = 16;
+      }
+    }
+    : row {
+      : edit_box {
+        key = "ed_el";
+        label = "井底标高 EL (m):";
+        edit_width = 8;
+        edit_limit = 16;
+      }
+      : edit_box {
+        key = "ed_extra";
+        label = "穿井盘留 (m):";
+        edit_width = 8;
+        edit_limit = 16;
+      }
+      : edit_box {
+        key = "ed_zone";
+        label = "区域:";
+        edit_width = 8;
+        edit_limit = 16;
+      }
+    }
+    : text {
+      key = "txt_whint";
+      label = "提示: 管道/电缆沟接入井外壁即可自动拓扑连通，并计入单次穿井盘留";
+    }
+  }
+  ok_cancel;
+}
+
 qj_pipe_dlg : dialog {
-  label = "埋管与保护管参数设置 (QJPIPE / QJ2PIPE / QJT2P)";
+  label = "直接绘制埋管与保护管参数设置 (QJPIPE / QJ2PIPE / QJT2P)";
   : boxed_column {
     label = "系统、管材与敷设方式";
     : row {
@@ -154,7 +301,7 @@ qj_pipe_dlg : dialog {
     }
     : toggle {
       key = "tg_label";
-      label = "绘制后自动添加管径敷设方式标注";
+      label = "绘制后自动添加侧旁防遮挡标注";
     }
   }
   ok_cancel;
@@ -163,11 +310,11 @@ qj_pipe_dlg : dialog {
 qj_eq_dlg : dialog {
   label = "电气设备布置与无损绑定 (QJEQ / QJBIND)";
   : boxed_column {
-    label = "设备类型模板与位号";
+    label = "设备分类模板 (切换自动匹配专属编号前缀)";
     : popup_list {
       key = "pop_eqtype";
-      label = "设备类型预设:";
-      edit_width = 34;
+      label = "设备分类:";
+      edit_width = 36;
     }
     : row {
       : edit_box {
@@ -218,13 +365,13 @@ qj_eq_dlg : dialog {
 }
 
 qj_node_dlg : dialog {
-  label = "竖井、标高转换与手孔井节点 (QJNODE)";
+  label = "竖井、标高转换与过线盒节点 (QJNODE)";
   : boxed_column {
     label = "节点类型与拓扑属性";
     : popup_list {
       key = "pop_ntype";
       label = "节点类型:";
-      edit_width = 34;
+      edit_width = 36;
     }
     : row {
       : edit_box {
@@ -269,7 +416,7 @@ qj_node_dlg : dialog {
     }
     : text {
       key = "txt_hint";
-      label = "提示: 跨层竖井需在上下层平面放置相同配对编号(如 R-1#)以自动连通";
+      label = "提示: 跨层竖井需在上下层放相同配对编号(如 R-1#)；电缆井建议用 QJWELL";
     }
   }
   ok_cancel;
@@ -329,7 +476,7 @@ qj_link_dlg : dialog {
     label = "敷设选项";
     : toggle {
       key = "tg_via";
-      label = "确定后在图上点选 1 个必经节点/桥架 (Via)";
+      label = "确定后在图上点选 1 个必经节点/桥架/电缆沟 (Via)";
     }
     : toggle {
       key = "tg_trace";
@@ -342,7 +489,7 @@ qj_link_dlg : dialog {
 qj_set_dlg : dialog {
   label = "QJRouteMac 全局工程参数设置 (QJSET)";
   : boxed_column {
-    label = "图纸比例与文字标注 (当前默认单位: 1单位 = 1mm)";
+    label = "图纸比例与侧旁防遮挡标注 (1单位 = 1mm)";
     : row {
       : edit_box {
         key = "ed_scale";
@@ -357,9 +504,17 @@ qj_set_dlg : dialog {
         edit_limit = 12;
       }
     }
-    : toggle {
-      key = "tg_mask";
-      label = "标注文字启用 MTEXT 背景遮罩与自动置顶 (防线压字)";
+    : row {
+      : edit_box {
+        key = "ed_laboff";
+        label = "标注侧偏倍距 (x字高):";
+        edit_width = 8;
+        edit_limit = 10;
+      }
+      : toggle {
+        key = "tg_mask";
+        label = "启用 MTEXT 背景遮罩置顶";
+      }
     }
   }
   : boxed_column {
@@ -373,7 +528,7 @@ qj_set_dlg : dialog {
       }
       : edit_box {
         key = "ed_attach";
-        label = "设备自动上桥阈值 (mm):";
+        label = "设备边缘自动上桥阈值 (mm):";
         edit_width = 8;
         edit_limit = 12;
       }
@@ -389,6 +544,10 @@ qj_set_dlg : dialog {
         key = "tg_strict";
         label = "严格执行强弱电系统隔离";
       }
+    }
+    : toggle {
+      key = "tg_ortho_drop";
+      label = "设备自动上桥/入沟引出段采用正交 L 形走线";
     }
   }
   : boxed_column {
@@ -421,9 +580,9 @@ qj_table_dlg : dialog {
   : boxed_radio_column {
     key = "rg_tmode";
     label = "选择生成的 CAD 表格类型";
-    : radio_button { key = "rb_tb_det"; label = "逐条电缆敷设清册明细表 (含2.5D分段长度与路由摘要)"; }
+    : radio_button { key = "rb_tb_det"; label = "逐条电缆敷设清册明细表 (含桥架/沟/管/垂直分段长度)"; }
     : radio_button { key = "rb_tb_sum"; label = "电缆按型号规格汇总表 (采购提料汇总)"; }
-    : radio_button { key = "rb_tb_bom"; label = "桥架与埋管路由工程量统计表 (含预估填充率)"; }
+    : radio_button { key = "rb_tb_bom"; label = "桥架、电缆沟、电缆井及埋管工程量汇总表"; }
   }
   : boxed_column {
     label = "表格外观与同步导出";
