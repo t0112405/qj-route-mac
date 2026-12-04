@@ -46,7 +46,7 @@
 ;;; 1. 全局会话配置与国标工程参数库
 ;;; ============================================================================
 
-(setq *QJ-VERSION* "1.2.3-Mac")
+(setq *QJ-VERSION* "1.2.4-Mac")
 (setq *QJ-APP* "QJ_ROUTE_APP")
 (setq *QJ-DEFER-TOPMOST* nil)
 (setq *QJ-TOPMOST-QUEUE* nil)
@@ -280,21 +280,22 @@
     ("WE" "WE - 沿墙/明敷保护管" "QJ_PIPE_WE"  2.50 6.0))
 )
 
-;; 12 类标准电气设备模板 (看编号即知设备类型!):
+;; 13 类标准电气设备模板 (看编号即知设备类型!):
 ;; 索引: 0:代码 1:显示名 2:编号前缀 3:编号带楼层T/nil 4:默认名称 5:默认EL 6:默认预留m 7:默认进线 8:宽mm 9:深mm 10:色号
 (setq *QJ-EQ-TEMPLATES*
-  '(("AH"  "AH  - 高压开关柜 (AH-01)"        "AH"  nil "高压开关柜"   0.00 2.50 "BOT"  800.0  800.0 1)
-    ("AA"  "AA  - 低压开关柜/馈线柜 (AA-01)" "AA"  nil "低压馈线柜"   0.00 2.00 "BOT"  800.0  600.0 2)
-    ("AP"  "AP  - 动力配电箱 (AP-1F-01)"     "AP"  T   "动力配电箱"   1.50 1.50 "BOT"  550.0  350.0 2)
-    ("AL"  "AL  - 照明配电箱 (AL-1F-01)"     "AL"  T   "照明配电箱"   1.50 1.20 "BOT"  450.0  300.0 3)
-    ("APE" "APE - 消防应急箱 (APE-1F-01)"    "APE" T   "消防应急箱"   1.50 1.50 "BOT"  550.0  350.0 30)
-    ("INV" "INV - 光伏组串逆变器 (INV-01)"   "INV" nil "光伏逆变器"   1.50 1.50 "BOT"  700.0  400.0 3)
-    ("BWG" "BWG - 光伏并网柜/汇流柜 (BWG-01)" "BWG" nil "光伏并网柜"  0.00 2.00 "BOT"  800.0  600.0 2)
-    ("HLX" "HLX - 光伏直流汇流箱 (HLX-01)"   "HLX" nil "直流汇流箱"   1.50 1.20 "BOT"  500.0  300.0 3)
-    ("XB"  "XB  - 变压器/箱式变电站 (XB-01)" "XB"  nil "箱式变电站"   0.00 2.50 "BOT" 1800.0 1100.0 1)
-    ("M"   "M   - 电机/水泵/风机 (M-01)"     "M"   nil "三相电机"     0.30 0.80 "SID"  500.0  500.0 5)
-    ("KX"  "KX  - 现场控制箱/PLC柜 (KX-01)"  "KX"  nil "现场控制箱"   1.50 1.20 "BOT"  500.0  350.0 4)
-    ("EQ"  "EQ  - 其他通用电气设备 (EQ-01)"  "EQ"  nil "电气设备"     1.20 1.00 "BOT"  500.0  400.0 7))
+  '(("AH"  "AH  - 高压开关柜 (AH-01)"            "AH"  nil "高压开关柜"         0.00 2.50 "BOT"  800.0  800.0 1)
+    ("AA"  "AA  - 低压开关柜/馈线柜 (AA-01)"     "AA"  nil "低压馈线柜"         0.00 2.00 "BOT"  800.0  600.0 2)
+    ("AP"  "AP  - 动力配电箱-室内挂墙 (AP-1F-01)" "AP"  T   "动力配电箱"         1.50 1.50 "BOT"  550.0  350.0 2)
+    ("APW" "APW - 户外落地式动力配电箱 (APW-01)"  "APW" nil "户外落地式动力配电箱" 0.00 2.00 "BOT"  800.0  500.0 2)
+    ("AL"  "AL  - 照明配电箱 (AL-1F-01)"         "AL"  T   "照明配电箱"         1.50 1.20 "BOT"  450.0  300.0 3)
+    ("APE" "APE - 消防应急箱 (APE-1F-01)"        "APE" T   "消防应急箱"         1.50 1.50 "BOT"  550.0  350.0 30)
+    ("INV" "INV - 光伏组串逆变器 (INV-01)"       "INV" nil "光伏逆变器"         1.50 1.50 "BOT"  700.0  400.0 3)
+    ("BWG" "BWG - 光伏并网柜/汇流柜 (BWG-01)"    "BWG" nil "光伏并网柜"         0.00 2.00 "BOT"  800.0  600.0 2)
+    ("HLX" "HLX - 光伏直流汇流箱 (HLX-01)"       "HLX" nil "直流汇流箱"         1.50 1.20 "BOT"  500.0  300.0 3)
+    ("XB"  "XB  - 变压器/箱式变电站 (XB-01)"     "XB"  nil "箱式变电站"         0.00 2.50 "BOT" 1800.0 1100.0 1)
+    ("M"   "M   - 电机/水泵/风机 (M-01)"         "M"   nil "三相电机"           0.30 0.80 "SID"  500.0  500.0 5)
+    ("KX"  "KX  - 现场控制箱/PLC柜 (KX-01)"      "KX"  nil "现场控制箱"         1.50 1.20 "BOT"  500.0  350.0 4)
+    ("EQ"  "EQ  - 其他通用电气设备 (EQ-01)"      "EQ"  nil "电气设备"           1.20 1.00 "BOT"  500.0  400.0 7))
 )
 
 ;; 节点类型模板: (代码 显示名 默认附加盘留m)
@@ -369,6 +370,7 @@
 
 (defun qj:end-tx (/ st)
   (setq *QJ-DEFER-TOPMOST* nil *QJ-TOPMOST-QUEUE* nil)
+  (qj:delete-by-kind "PREVIEW_GFX")
   (if *QJ-TX-STATE*
     (progn
       (setq st *QJ-TX-STATE*)
@@ -1834,6 +1836,14 @@
         "(progn
            (setq _t (nth (atoi $value) *QJ-EQ-TEMPLATES*)
                  _z (qj:trim (get_tile \"ed_zone\")))
+           (cond
+             ((member (car _t) '(\"APW\" \"XB\"))
+              (setq _z \"OUT\")
+              (set_tile \"ed_zone\" _z))
+             ((and (nth 3 _t) (= (strcase _z) \"OUT\"))
+              (setq _z \"1F\")
+              (set_tile \"ed_zone\" _z))
+           )
            (set_tile \"ed_tag\"  (qj:next-eq-tag (car _t) _z))
            (set_tile \"ed_name\" (nth 4 _t))
            (set_tile \"ed_el\"   (qj:fmt (nth 5 _t) 2))
@@ -2853,6 +2863,15 @@
          (qj:draw-line (list (- cx hw) cy) (list (+ cx hw) cy) "QJ_EQ" 8 gkv))
         ((= eqtype "AP")
          (qj:draw-line (list (- cx hw) (- cy hd)) (list (+ cx hw) (+ cy hd)) "QJ_EQ" col gkv))
+        ((= eqtype "APW")
+         ;; 户外落地式动力配电箱: 防雨双框 + 底部落地底座横线 + 对角动力线 + 左上 W 户外标识
+         (qj:draw-lwpoly
+           (list (list (- cx (* 0.84 hw)) (- cy (* 0.80 hd))) (list (+ cx (* 0.84 hw)) (- cy (* 0.80 hd)))
+                 (list (+ cx (* 0.84 hw)) (+ cy (* 0.84 hd))) (list (- cx (* 0.84 hw)) (+ cy (* 0.84 hd))))
+           T 0.0 "QJ_EQ" col gkv)
+         (qj:draw-line (list (- cx hw) (- cy (* 0.80 hd))) (list (+ cx hw) (- cy (* 0.80 hd))) "QJ_EQ" col gkv)
+         (qj:draw-line (list (- cx (* 0.84 hw)) (- cy (* 0.80 hd))) (list (+ cx (* 0.84 hw)) (+ cy (* 0.84 hd))) "QJ_EQ" col gkv)
+         (qj:draw-mtext (list (- cx (* 0.42 hw)) (+ cy (* 0.36 hd))) "W" (* 0.58 *QJ-TXT-H*) 0.0 "QJ_EQ" col 5 gkv))
         ((= eqtype "AL")
          (qj:draw-line (list (- cx hw) (- cy hd)) (list (+ cx hw) (+ cy hd)) "QJ_EQ" col gkv)
          (qj:draw-line (list cx (- cy hd)) (list (+ cx hw) cy) "QJ_EQ" col gkv))
@@ -4542,8 +4561,31 @@
 ;;; 10. 交互命令定义 (全部以 QJ 开头，连续高效绘图 + 实时吸附回显)
 ;;; ============================================================================
 
-;; 辅助: 交互式连续采点 (支持实时吸附连通提示、预览与单步回退; 返回 pts / "Settings" / nil)
-(defun qj:pick-poly-pts (start-prompt preview-col allow-set-p scene / pts p cur-p i cont hit)
+;; 辅助: 刷新实体级实时路由预览 (真实 DWG 临时图元，放大/缩小/平移绝不消失，结束或 ESC 自动彻底清除!)
+;; preview-w > 0 时同时按实际桥架/电缆沟宽度绘制双线外轮廓预览!
+(defun qj:update-preview (pts preview-col preview-w off-d / cpts l-pts r-pts pkv)
+  (qj:delete-by-kind "PREVIEW_GFX")
+  (setq pkv (list (cons "KIND" "PREVIEW_GFX")))
+  (cond
+    ((= (length pts) 1)
+     (qj:draw-circle (car pts) (* 1.2 *QJ-SCALE*) "QJ_CHECK" preview-col pkv))
+    ((>= (length pts) 2)
+     (setq cpts (if (and off-d (> (abs off-d) 1e-3)) (qj:offset-poly-pts pts off-d) pts))
+     (qj:draw-lwpoly cpts nil (* (if (and preview-w (> preview-w 10.0)) 0.12 0.28) *QJ-SCALE*)
+                     "QJ_CHECK" preview-col pkv)
+     (if (and preview-w (> preview-w 10.0))
+       (progn
+         (setq l-pts (qj:offset-poly-pts cpts (*  0.5 preview-w))
+               r-pts (qj:offset-poly-pts cpts (* -0.5 preview-w)))
+         (qj:draw-lwpoly l-pts nil (* 0.16 *QJ-SCALE*) "QJ_CHECK" preview-col pkv)
+         (qj:draw-lwpoly r-pts nil (* 0.16 *QJ-SCALE*) "QJ_CHECK" preview-col pkv)
+       )
+     ))
+  )
+)
+
+;; 辅助: 交互式连续采点 (实体级持久预览防缩放消失 + 实时吸附连通提示 + 单步回退; 返回 pts / "Settings" / nil)
+(defun qj:pick-poly-pts (start-prompt preview-col preview-w off-d allow-set-p scene / pts p cur-p cont hit)
   (setq pts nil cont T)
   (if allow-set-p (initget "Settings"))
   (setq p (getpoint start-prompt))
@@ -4552,6 +4594,7 @@
     ((null p) (setq pts nil cont nil))
     (T
      (setq pts (list (qj:pt2d p)))
+     (qj:update-preview pts preview-col preview-w off-d)
      (if (and scene (setq hit (qj:describe-snap p scene)))
        (princ (strcat "\n  [已吸附连通] 起点 -> " hit))
      ))
@@ -4566,30 +4609,27 @@
        (if (> (length pts) 1)
          (progn
            (setq pts (reverse (cdr (reverse pts))))
-           (redraw)
-           (setq i 0)
-           (while (< i (1- (length pts)))
-             (grdraw (nth i pts) (nth (1+ i) pts) preview-col 1)
-             (setq i (1+ i))
-           )
+           (qj:update-preview pts preview-col preview-w off-d)
          )
          (progn
-           (redraw)
+           (qj:delete-by-kind "PREVIEW_GFX")
            (setq pts nil)
            (if allow-set-p (initget "Settings"))
            (setq p (getpoint start-prompt))
            (cond
              ((= p "Settings") (setq pts "Settings" cont nil))
              ((null p) (setq pts nil cont nil))
-             (T (setq pts (list (qj:pt2d p))))
+             (T
+              (setq pts (list (qj:pt2d p)))
+              (qj:update-preview pts preview-col preview-w off-d))
            )
          )
        ))
       (T
        (if (> (qj:dist2d p cur-p) 1.0)
          (progn
-           (grdraw p (qj:pt2d cur-p) preview-col 1)
            (setq pts (append pts (list (qj:pt2d cur-p))))
+           (qj:update-preview pts preview-col preview-w off-d)
            (if (and scene (setq hit (qj:describe-snap cur-p scene)))
              (princ (strcat "\n  [已吸附连通] 当前点 -> " hit))
            )
@@ -4597,7 +4637,7 @@
        ))
     )
   )
-  (redraw)
+  (qj:delete-by-kind "PREVIEW_GFX")
   pts
 )
 
@@ -4615,7 +4655,7 @@
   (princ "\n    QJ2TRAY    普通直线/多段线一键转双线桥架")
   (princ "\n    QJTRENCH   连续绘制双线电缆沟 (含400x600/600x600，自动三通/四通/入井裁口)")
   (princ "\n    QJ2TRENCH  普通直线/多段线一键转双线电缆沟")
-  (princ "\n    QJWELL     布置电缆井/手孔井 (宽x长x深可手改，井外壁自动连通并计盘留)")
+  (princ "\n    QJWELL     布置电缆井/手孔井 (可按S改尺寸，放于埋管上自动吸附中心并分断接井!)")
   (princ "\n    QJPIPE     直接连续绘制圆角埋管 (画完回车接着画，按S随时换管径)")
   (princ "\n    QJPIPEQ    免弹窗极速直画埋管 (沿用上次规格立刻开画，按S改参数)")
   (princ "\n    QJ2PIPE    普通直线/多段线一键转智能埋管")
@@ -4625,7 +4665,7 @@
   (princ "\n    QJREDRAW   拉伸移动中心线后一键重建全图桥架与电缆沟双线配件")
   (princ "\n    QJLAB      一键刷新全图侧旁防遮挡标注 (绝不盖住桥架/沟/管道)")
   (princ "\n  [12类设备、竖井、自动敷设与体检]")
-  (princ "\n    QJEQ       布置标准设备 (AH/AA/AP/AL/APE/INV/BWG/HLX/XB/M/KX/EQ 专属编号)")
+  (princ "\n    QJEQ       布置13类标准设备 (含APW户外落地式动力配电箱等专属编号与图例)")
   (princ "\n    QJBIND     无损绑定底图已有设备块/框线 (自动取外框尺寸)")
   (princ "\n    QJNODE     放置跨层竖井传送门(RISER)/变标高(DROP)/过线盒(JB)")
   (princ "\n    QJLINK     点选起止设备 2.5D 自动敷设 (电缆号按系统分前缀 WP/WE/WC/WDC)")
@@ -4685,14 +4725,14 @@
         (princ (strcat "\n[QJTRAY] 当前: " *QJ-TRAY-SYS* "-" *QJ-TRAY-TYPE* "-"
                        (qj:fmt *QJ-TRAY-W* 0) "x" (qj:fmt *QJ-TRAY-H* 0)
                        " EL" (qj:fmt-el *QJ-TRAY-EL1*) " | 对齐=" *QJ-TRAY-ALIGN*))
-        (setq pts (qj:pick-poly-pts "\n请指定桥架起点 [修改规格(S)] <回车结束>: " (qj:sys-color *QJ-TRAY-SYS*) T scene))
+        (setq off-d (cond ((= *QJ-TRAY-ALIGN* "L") (* -0.5 *QJ-TRAY-W*))
+                          ((= *QJ-TRAY-ALIGN* "R") (*  0.5 *QJ-TRAY-W*))
+                          (T 0.0)))
+        (setq pts (qj:pick-poly-pts "\n请指定桥架起点 [修改规格(S)] <回车结束>: " (qj:sys-color *QJ-TRAY-SYS*) *QJ-TRAY-W* off-d T scene))
         (cond
           ((= pts "Settings") (qj:dlg-tray))
           ((or (null pts) (< (length pts) 2)) (setq loop nil))
           (T
-           (setq off-d (cond ((= *QJ-TRAY-ALIGN* "L") (* -0.5 *QJ-TRAY-W*))
-                             ((= *QJ-TRAY-ALIGN* "R") (*  0.5 *QJ-TRAY-W*))
-                             (T 0.0)))
            (setq cpts (qj:offset-poly-pts pts off-d)
                  tid  (qj:next-entity-id "TRAY" "T-" 3))
            (setq kv (list (cons "KIND" "TRAY") (cons "ID" tid) (cons "SYS" *QJ-TRAY-SYS*)
@@ -4775,14 +4815,14 @@
         (setq scene (qj:scan-scene))
         (princ (strcat "\n[QJTRENCH] 当前电缆沟: " (qj:fmt *QJ-TR-W* 0) "x" (qj:fmt *QJ-TR-H* 0)
                        " EL" (qj:fmt-el *QJ-TR-EL1*) " | 系统=" *QJ-TR-SYS* " | 支架=" (itoa *QJ-TR-TIERS*) "层"))
-        (setq pts (qj:pick-poly-pts "\n请指定电缆沟起点 [修改规格(S)] <回车结束>: " 32 T scene))
+        (setq off-d (cond ((= *QJ-TR-ALIGN* "L") (* -0.5 *QJ-TR-W*))
+                          ((= *QJ-TR-ALIGN* "R") (*  0.5 *QJ-TR-W*))
+                          (T 0.0)))
+        (setq pts (qj:pick-poly-pts "\n请指定电缆沟起点 [修改规格(S)] <回车结束>: " 32 *QJ-TR-W* off-d T scene))
         (cond
           ((= pts "Settings") (qj:dlg-trench))
           ((or (null pts) (< (length pts) 2)) (setq loop nil))
           (T
-           (setq off-d (cond ((= *QJ-TR-ALIGN* "L") (* -0.5 *QJ-TR-W*))
-                             ((= *QJ-TR-ALIGN* "R") (*  0.5 *QJ-TR-W*))
-                             (T 0.0)))
            (setq cpts (qj:offset-poly-pts pts off-d)
                  gid  (qj:next-entity-id "TRENCH" "G-" 3))
            (setq kv (list (cons "KIND" "TRENCH") (cons "ID" gid) (cons "SYS" *QJ-TR-SYS*)
@@ -4854,26 +4894,348 @@
   (princ)
 )
 
-;; 10.8 QJWELL — 布置独立电缆井/手孔井 (宽x长x深支持手改，自动裁切接入的电缆沟壁!)
-(defun c:QJWELL (/ p cnt)
+;; 辅助: Liang-Barsky 精确求线段与矩形井外框内部的交集区间 (t0 t1)，仅真正穿入井内时返回非 nil (幂等!)
+(defun qj:clip-seg-vs-box (p1 p2 xmin xmax ymin ymax / dx dy t0 t1 ok pair pv qv rv)
+  (setq dx (- (car p2) (car p1))
+        dy (- (cadr p2) (cadr p1))
+        t0 0.0 t1 1.0 ok T)
+  (foreach pair (list (cons (- dx) (- (car p1) xmin))
+                      (cons dx     (- xmax (car p1)))
+                      (cons (- dy) (- (cadr p1) ymin))
+                      (cons dy     (- ymax (cadr p1))))
+    (if ok
+      (progn
+        (setq pv (car pair) qv (cdr pair))
+        (if (< (abs pv) 1e-9)
+          (if (< qv -1e-6) (setq ok nil))
+          (progn
+            (setq rv (/ qv pv))
+            (cond
+              ((< pv 0.0) (if (> rv t1) (setq ok nil) (if (> rv t0) (setq t0 rv))))
+              (T          (if (< rv t0) (setq ok nil) (if (< rv t1) (setq t1 rv))))
+            )
+          )
+        )
+      )
+    )
+  )
+  (if (and ok (> (- t1 t0) 1e-5)) (list t0 t1) nil)
+)
+
+;; 辅助: 将折线按电缆井矩形外框裁去井内段，返回 (list changed ((sub-pts frac1 frac2) ...))
+(defun qj:split-poly-outside-box (pts xmin xmax ymin ymax
+                                  / pn tot acc i p1 p2 d clip t0 t1 qa qb
+                                    cur-pts cur-s cur-e chains changed)
+  (setq pn (length pts)
+        tot (max 1e-6 (qj:poly-total-len pts))
+        acc 0.0 i 0 cur-pts nil cur-s 0.0 cur-e 0.0 chains nil changed nil)
+  (while (< i (1- pn))
+    (setq p1 (nth i pts) p2 (nth (1+ i) pts) d (qj:dist2d p1 p2))
+    (if (> d 1e-3)
+      (progn
+        (setq clip (qj:clip-seg-vs-box p1 p2 xmin xmax ymin ymax))
+        (if (null clip)
+          (progn
+            (if (null cur-pts)
+              (setq cur-pts (list p1 p2) cur-s acc cur-e (+ acc d))
+              (progn
+                (if (> (qj:dist2d (last cur-pts) p2) 1.0)
+                  (setq cur-pts (append cur-pts (list p2)))
+                )
+                (setq cur-e (+ acc d))
+              )
+            )
+          )
+          (progn
+            (setq changed T
+                  t0 (nth 0 clip) t1 (nth 1 clip)
+                  qa (qj:vadd p1 (qj:vscale (qj:vsub p2 p1) t0))
+                  qb (qj:vadd p1 (qj:vscale (qj:vsub p2 p1) t1)))
+            ;; 井前段
+            (if (> t0 1e-5)
+              (progn
+                (if (null cur-pts)
+                  (setq cur-pts (list p1 qa) cur-s acc cur-e (+ acc (* t0 d)))
+                  (progn
+                    (if (> (qj:dist2d (last cur-pts) qa) 1.0)
+                      (setq cur-pts (append cur-pts (list qa)))
+                    )
+                    (setq cur-e (+ acc (* t0 d)))
+                  )
+                )
+                (if (and (>= (length cur-pts) 2) (> (qj:poly-total-len cur-pts) 50.0))
+                  (setq chains (cons (list cur-pts (/ cur-s tot) (/ cur-e tot)) chains))
+                )
+                (setq cur-pts nil)
+              )
+              (progn
+                (if (and cur-pts (>= (length cur-pts) 2) (> (qj:poly-total-len cur-pts) 50.0))
+                  (setq chains (cons (list cur-pts (/ cur-s tot) (/ cur-e tot)) chains))
+                )
+                (setq cur-pts nil)
+              )
+            )
+            ;; 井后段
+            (if (< t1 (- 1.0 1e-5))
+              (setq cur-pts (list qb p2)
+                    cur-s   (+ acc (* t1 d))
+                    cur-e   (+ acc d))
+            )
+          )
+        )
+        (setq acc (+ acc d))
+      )
+    )
+    (setq i (1+ i))
+  )
+  (if (and cur-pts (>= (length cur-pts) 2) (> (qj:poly-total-len cur-pts) 50.0))
+    (setq chains (cons (list cur-pts (/ cur-s tot) (/ cur-e tot)) chains))
+  )
+  (list changed (reverse chains))
+)
+
+;; 辅助: 删除单条路由实体的旧侧旁标注 (不重绘，供删除/分断实体前调用)
+(defun qj:delete-ent-labels (ent / hdl kv rid ss n i se skv par srid)
+  (setq hdl (strcase (qj:ent-handle ent))
+        kv  (qj:read-kv ent)
+        rid (strcase (qj:assoc-get "ID" kv ""))
+        ss  (qj:ssget-curtab (list (list -3 (list *QJ-APP*)))))
+  (if ss
+    (progn
+      (setq n (sslength ss) i 0)
+      (while (< i n)
+        (setq se (ssname ss i) skv (qj:read-kv se)
+              par (strcase (qj:assoc-get "PARENT" skv ""))
+              srid (strcase (qj:assoc-get "RID" skv "")))
+        (if (and (= (qj:assoc-get "KIND" skv "") "LABEL")
+                 (or (and (/= hdl "") (= par hdl))
+                     (and (/= rid "") (= srid rid))))
+          (entdel se)
+        )
+        (setq i (1+ i))
+      )
+    )
+  )
+)
+
+;; 辅助: 自动同步受分断影响的已有电缆 (按原路由编号集合重算路径与 RIDS，确保新段填充率即刻精确!)
+(defun qj:sync-cables-for-rids (rid-list / sc mcabs aff ckv rlist hit r gr re-ok cid ftag ttag csys cspec ccnt cod clk)
+  (setq re-ok 0)
+  (if rid-list
+    (progn
+      (setq sc    (qj:scan-scene)
+            mcabs (qj:collect-master-cables sc)
+            aff   nil)
+      (foreach ckv mcabs
+        (setq rlist (mapcar 'strcase (qj:split (qj:assoc-get "RIDS" ckv "") ","))
+              hit   nil)
+        (foreach r rid-list
+          (if (member (strcase r) rlist) (setq hit T))
+        )
+        (if hit (setq aff (cons ckv aff)))
+      )
+      (if aff
+        (progn
+          (setq gr (qj:build-graph sc))
+          (foreach ckv (reverse aff)
+            (setq cid   (qj:assoc-get "CID" ckv "")
+                  ftag  (qj:assoc-get "FROM" ckv "")
+                  ttag  (qj:assoc-get "TO" ckv "")
+                  csys  (qj:assoc-get "SYS" ckv "P")
+                  cspec (qj:assoc-get "SPEC" ckv "ZC-YJV-0.6/1kV-4x25")
+                  ccnt  (max 1 (qj:parse-int (qj:assoc-get "CNT" ckv "1") 1))
+                  cod   (qj:parse-real (qj:assoc-get "OD" ckv "20") 20.0)
+                  clk   (= (qj:assoc-get "LOCKED" ckv "0") "1"))
+            (if (qj:route-and-draw-cable gr cid ftag ttag csys cspec ccnt cod nil nil clk)
+              (setq re-ok (1+ re-ok))
+            )
+          )
+        )
+      )
+    )
+  )
+  re-ok
+)
+
+;; 辅助: 当在埋管上布置/放大电缆井时，自动将穿过或伸入井内的埋管按井外壁分断/裁齐并重建标注与电缆关联!
+;; 返回: (list split-cnt trim-cnt cab-sync)
+(defun qj:split-pipes-by-well (wpt ww wl / hw hl xmin xmax ymin ymax sc pipes it ent kv pts pid el1 el2 lay-lyr
+                                           res chains ch idx sp f1 f2 ne1 ne2 npid nkv new-e
+                                           affected split-cnt trim-cnt cab-sync)
+  (setq hw (* 0.5 ww) hl (* 0.5 wl)
+        xmin (- (car wpt) hw) xmax (+ (car wpt) hw)
+        ymin (- (cadr wpt) hl) ymax (+ (cadr wpt) hl)
+        sc (qj:scan-scene)
+        pipes (qj:assoc-get "PIPES" sc nil)
+        affected nil split-cnt 0 trim-cnt 0)
+  (setq *QJ-DEFER-TOPMOST* T *QJ-TOPMOST-QUEUE* nil)
+  (foreach it pipes
+    (setq ent (nth 1 it) kv (nth 2 it) pts (nth 3 it)
+          pid (qj:assoc-get "ID" kv "P-001")
+          el1 (qj:parse-real (qj:assoc-get "EL1" kv "-0.10") -0.10)
+          el2 (qj:parse-real (qj:assoc-get "EL2" kv (qj:fmt el1 2)) el1)
+          lay-lyr (qj:lay-pipe-layer (qj:assoc-get "LAY" kv "FC"))
+          res (qj:split-poly-outside-box pts xmin xmax ymin ymax))
+    (if (nth 0 res)
+      (progn
+        (setq chains (nth 1 res))
+        (qj:delete-ent-labels ent)
+        (entdel ent)
+        (setq affected (cons pid affected))
+        (if (>= (length chains) 2)
+          (setq split-cnt (1+ split-cnt))
+          (setq trim-cnt (1+ trim-cnt))
+        )
+        (setq idx 0)
+        (foreach ch chains
+          (setq sp  (nth 0 ch)
+                f1  (nth 1 ch)
+                f2  (nth 2 ch)
+                ne1 (+ el1 (* f1 (- el2 el1)))
+                ne2 (+ el1 (* f2 (- el2 el1)))
+                npid (if (= idx 0) pid (qj:next-entity-id "PIPE" "P-" 3))
+                nkv (qj:assoc-set "ID" npid
+                      (qj:assoc-set "EL1" (qj:fmt ne1 2)
+                        (qj:assoc-set "EL2" (qj:fmt ne2 2) kv)))
+                new-e (qj:draw-lwpoly sp nil (* 0.25 *QJ-SCALE*) lay-lyr nil nkv))
+          (if (and new-e *QJ-PIPE-AUTOLAB*) (qj:make-route-label new-e))
+          (setq idx (1+ idx))
+        )
+      )
+    )
+  )
+  (qj:flush-topmost)
+  (if affected (qj:delete-by-kind "TRACE_GFX"))
+  (setq cab-sync (if affected (qj:sync-cables-for-rids affected) 0))
+  (list split-cnt trim-cnt cab-sync)
+)
+
+;; 辅助: 当先放好电缆井再画长埋管穿过井时，自动按所有穿过的井将新埋管分断接井!
+;; 返回: 最终保留的埋管实体列表
+(defun qj:split-pipe-by-all-wells (pipe-ent / sc wells w-it wkv wpt ww wl hw hl xmin xmax ymin ymax
+                                              active-ents next-ents ent kv pts pid el1 el2 lay-lyr
+                                              res chains ch idx sp f1 f2 ne1 ne2 npid nkv new-e)
+  (if (null pipe-ent)
+    nil
+    (progn
+      (setq sc (qj:scan-scene)
+            wells (qj:assoc-get "WELLS" sc nil)
+            active-ents (list pipe-ent))
+      (foreach w-it wells
+        (setq wkv (nth 2 w-it) wpt (nth 3 w-it)
+              ww  (qj:parse-real (qj:assoc-get "WW" wkv "1200") 1200.0)
+              wl  (qj:parse-real (qj:assoc-get "WL" wkv "1200") 1200.0)
+              hw  (* 0.5 ww) hl (* 0.5 wl)
+              xmin (- (car wpt) hw) xmax (+ (car wpt) hw)
+              ymin (- (cadr wpt) hl) ymax (+ (cadr wpt) hl)
+              next-ents nil)
+        (foreach ent active-ents
+          (setq kv (qj:read-kv ent) pts (qj:get-ent-pts ent)
+                pid (qj:assoc-get "ID" kv "P-001")
+                el1 (qj:parse-real (qj:assoc-get "EL1" kv "-0.10") -0.10)
+                el2 (qj:parse-real (qj:assoc-get "EL2" kv (qj:fmt el1 2)) el1)
+                lay-lyr (qj:lay-pipe-layer (qj:assoc-get "LAY" kv "FC"))
+                res (qj:split-poly-outside-box pts xmin xmax ymin ymax))
+          (if (nth 0 res)
+            (progn
+              (setq chains (nth 1 res))
+              (qj:delete-ent-labels ent)
+              (entdel ent)
+              (setq idx 0)
+              (foreach ch chains
+                (setq sp  (nth 0 ch)
+                      f1  (nth 1 ch)
+                      f2  (nth 2 ch)
+                      ne1 (+ el1 (* f1 (- el2 el1)))
+                      ne2 (+ el1 (* f2 (- el2 el1)))
+                      npid (if (= idx 0) pid (qj:next-entity-id "PIPE" "P-" 3))
+                      nkv (qj:assoc-set "ID" npid
+                            (qj:assoc-set "EL1" (qj:fmt ne1 2)
+                              (qj:assoc-set "EL2" (qj:fmt ne2 2) kv)))
+                      new-e (qj:draw-lwpoly sp nil (* 0.25 *QJ-SCALE*) lay-lyr nil nkv))
+                (if new-e (setq next-ents (cons new-e next-ents)))
+                (setq idx (1+ idx))
+              )
+            )
+            (setq next-ents (cons ent next-ents))
+          )
+        )
+        (setq active-ents (reverse next-ents))
+      )
+      active-ents
+    )
+  )
+)
+
+;; 辅助: 布置电缆井时，若点选位置距已有埋管/电缆沟中心线 <= tol，自动精确投影吸附至中心线!
+(defun qj:snap-pt-to-pipe-or-trench (pt scene tol / best-d best-pt best-name pair it kv pts n i proj)
+  (setq best-d tol best-pt nil best-name nil)
+  (foreach pair (list (cons "PIPES" "埋管 ") (cons "TRENCHS" "电缆沟 "))
+    (foreach it (qj:assoc-get (car pair) scene nil)
+      (setq kv (nth 2 it) pts (nth 3 it) n (length pts) i 0)
+      (while (< i (1- n))
+        (setq proj (qj:pt-seg-proj pt (nth i pts) (nth (1+ i) pts)))
+        (if (<= (nth 0 proj) best-d)
+          (setq best-d (nth 0 proj)
+                best-pt (nth 2 proj)
+                best-name (strcat (cdr pair) (qj:assoc-get "ID" kv "")))
+        )
+        (setq i (1+ i))
+      )
+    )
+  )
+  (if best-pt (list best-pt best-name) nil)
+)
+
+;; 10.8 QJWELL — 布置独立电缆井/手孔井 (支持按S改尺寸、自动吸附埋管中心并分断埋管接井、自动裁切电缆沟壁!)
+(defun c:QJWELL (/ loop p cnt scene snap-r wpt sp-res total-sp total-tr total-cb)
   (qj:begin-tx)
   (qj:init-env)
   (setq *QJ-WELL-ID* (qj:next-entity-id "WELL" "DJ-" 2))
   (if (qj:dlg-well)
     (progn
-      (setq cnt 0)
-      (while (setq p (getpoint (strcat "\n请点选电缆井 [" *QJ-WELL-ID* " " (qj:fmt *QJ-WELL-W* 0) "x" (qj:fmt *QJ-WELL-L* 0) "] 中心位置 <回车结束>: ")))
-        (qj:draw-well-entity (qj:pt2d p) *QJ-WELL-ID* *QJ-WELL-SYS*
-                             *QJ-WELL-W* *QJ-WELL-L* *QJ-WELL-H*
-                             *QJ-WELL-EL* *QJ-WELL-EXTRA* *QJ-WELL-ZONE*)
-        (princ (strcat "\n  已布置电缆井: " *QJ-WELL-ID* " (" (qj:fmt *QJ-WELL-W* 0) "x" (qj:fmt *QJ-WELL-L* 0) "x" (qj:fmt *QJ-WELL-H* 0)
-                       ", 盘留 " (qj:fmt *QJ-WELL-EXTRA* 2) "m)"))
-        (setq *QJ-WELL-ID* (qj:inc-id *QJ-WELL-ID*) cnt (1+ cnt))
+      (setq loop T cnt 0 total-sp 0 total-tr 0 total-cb 0)
+      (while loop
+        (initget "Settings")
+        (setq p (getpoint (strcat "\n请点选电缆井 [" *QJ-WELL-ID* " " (qj:fmt *QJ-WELL-W* 0) "x" (qj:fmt *QJ-WELL-L* 0)
+                                  "] 中心位置 [修改规格(S)] <回车结束>: ")))
+        (cond
+          ((= p "Settings") (qj:dlg-well))
+          ((null p) (setq loop nil))
+          (T
+           (setq scene (qj:scan-scene)
+                 wpt   (qj:pt2d p)
+                 snap-r (qj:snap-pt-to-pipe-or-trench wpt scene 300.0))
+           (if snap-r
+             (progn
+               (setq wpt (nth 0 snap-r))
+               (princ (strcat "\n  [自动吸附] 井中心已对齐至 " (nth 1 snap-r) " 中心线"))
+             )
+           )
+           (qj:draw-well-entity wpt *QJ-WELL-ID* *QJ-WELL-SYS*
+                                *QJ-WELL-W* *QJ-WELL-L* *QJ-WELL-H*
+                                *QJ-WELL-EL* *QJ-WELL-EXTRA* *QJ-WELL-ZONE*)
+           ;; 自动分断/裁齐穿过或伸入该电缆井的全部埋管并同步关联电缆!
+           (setq sp-res   (qj:split-pipes-by-well wpt *QJ-WELL-W* *QJ-WELL-L*)
+                 total-sp (+ total-sp (nth 0 sp-res))
+                 total-tr (+ total-tr (nth 1 sp-res))
+                 total-cb (+ total-cb (nth 2 sp-res)))
+           (princ (strcat "\n  已布置电缆井: " *QJ-WELL-ID* " (" (qj:fmt *QJ-WELL-W* 0) "x" (qj:fmt *QJ-WELL-L* 0) "x" (qj:fmt *QJ-WELL-H* 0)
+                          ", 盘留 " (qj:fmt *QJ-WELL-EXTRA* 2) "m)"
+                          (if (> (+ (nth 0 sp-res) (nth 1 sp-res)) 0)
+                            (strcat " | 已自动分断埋管=" (itoa (nth 0 sp-res)) " 裁齐=" (itoa (nth 1 sp-res))
+                                    (if (> (nth 2 sp-res) 0) (strcat " 同步电缆=" (itoa (nth 2 sp-res))) ""))
+                            "")))
+           (setq *QJ-WELL-ID* (qj:inc-id *QJ-WELL-ID*) cnt (1+ cnt)))
+        )
       )
       (if (> cnt 0)
         (progn
           (qj:rebuild-all-corridor-gfx)
-          (princ (strcat "\n[QJWELL] 共布置 " (itoa cnt) " 座电缆井并自动裁切关联电缆沟端头。"))
+          (princ (strcat "\n[QJWELL] 共布置 " (itoa cnt) " 座电缆井"
+                         (if (> (+ total-sp total-tr) 0)
+                           (strcat "，自动分断埋管 " (itoa total-sp) " 处 / 裁齐 " (itoa total-tr) " 处并完美衔接井外壁！")
+                           "并自动裁切关联电缆沟端头。")))
         )
       )
     )
@@ -4882,8 +5244,8 @@
   (princ)
 )
 
-;; 辅助: 直接连续画埋管核心 (skip-dlg-p = T 为免弹窗极速模式 QJPIPEQ)
-(defun qj:run-pipe-draw (skip-dlg-p / ok loop pts fverts pid kv ent rad lay-lyr scene drawn)
+;; 辅助: 直接连续画埋管核心 (skip-dlg-p = T 为免弹窗极速模式 QJPIPEQ; 穿过已有电缆井时自动分断接井!)
+(defun qj:run-pipe-draw (skip-dlg-p / ok loop pts fverts pid kv ent rad lay-lyr scene drawn res-ents re)
   (qj:begin-tx)
   (qj:init-env)
   (setq ok (if skip-dlg-p T (qj:dlg-pipe)))
@@ -4895,7 +5257,7 @@
         (princ (strcat "\n[直接画埋管] 当前: " (if (> *QJ-PIPE-CNT* 1) (strcat (itoa *QJ-PIPE-CNT*) "x") "")
                        *QJ-PIPE-MAT* (qj:fmt *QJ-PIPE-DN* 0) "-" *QJ-PIPE-LAY*
                        " (系统=" *QJ-PIPE-SYS* ", EL" (qj:fmt-el *QJ-PIPE-EL1*) ")"))
-        (setq pts (qj:pick-poly-pts "\n请指定埋管起点 [修改规格(S)] <回车退出>: " 5 T scene))
+        (setq pts (qj:pick-poly-pts "\n请指定埋管起点 [修改规格(S)] <回车退出>: " 5 0.0 0.0 T scene))
         (cond
           ((= pts "Settings") (qj:dlg-pipe))
           ((or (null pts) (< (length pts) 2)) (setq loop nil))
@@ -4909,15 +5271,27 @@
                           (cons "CNT" (itoa *QJ-PIPE-CNT*)) (cons "LAY" *QJ-PIPE-LAY*)
                           (cons "EL1" (qj:fmt *QJ-PIPE-EL1* 2)) (cons "EL2" (qj:fmt *QJ-PIPE-EL2* 2))
                           (cons "ZONE" *QJ-PIPE-ZONE*)))
-           (setq ent (qj:draw-lwpoly fverts nil (* 0.25 *QJ-SCALE*) lay-lyr nil kv))
-           (if (and ent *QJ-PIPE-AUTOLAB*) (qj:make-route-label ent))
-           (setq drawn (1+ drawn))
-           (princ (strcat "\n[完成] 埋管 " pid " (" *QJ-PIPE-MAT* (qj:fmt *QJ-PIPE-DN* 0) "-" *QJ-PIPE-LAY*
-                          ")，长 " (qj:fmt (* 0.001 (qj:poly-total-len (qj:get-ent-pts ent))) 2)
-                          " m (继续点起点可连续画，按S改管径，回车退出)。")))
+           (setq ent (qj:draw-lwpoly fverts nil (* 0.25 *QJ-SCALE*) lay-lyr nil kv)
+                 res-ents (qj:split-pipe-by-all-wells ent))
+           (if *QJ-PIPE-AUTOLAB*
+             (progn
+               (setq *QJ-DEFER-TOPMOST* T *QJ-TOPMOST-QUEUE* nil)
+               (foreach re res-ents (qj:make-route-label re))
+               (qj:flush-topmost)
+             )
+           )
+           (setq drawn (+ drawn (length res-ents)))
+           (if (> (length res-ents) 1)
+             (princ (strcat "\n[完成] 埋管穿过电缆井，已自动分断为 " (itoa (length res-ents)) " 段独立埋管并衔接井外壁！"))
+             (if (car res-ents)
+               (princ (strcat "\n[完成] 埋管 " pid " (" *QJ-PIPE-MAT* (qj:fmt *QJ-PIPE-DN* 0) "-" *QJ-PIPE-LAY*
+                              ")，长 " (qj:fmt (* 0.001 (qj:poly-total-len (qj:get-ent-pts (car res-ents)))) 2)
+                              " m (继续点起点可连续画，按S改管径，回车退出)。"))
+             )
+           ))
         )
       )
-      (if (> drawn 0) (princ (strcat "\n[埋管绘制] 本次共直接绘制 " (itoa drawn) " 条埋管。")))
+      (if (> drawn 0) (princ (strcat "\n[埋管绘制] 本次共生成 " (itoa drawn) " 段埋管。")))
     )
   )
   (qj:end-tx)
@@ -4930,8 +5304,8 @@
 ;; 10.10 QJPIPEQ — 免弹窗极速直接画埋管 (直接沿用上次规格开画，按 S 随时换规格)
 (defun c:QJPIPEQ () (qj:run-pipe-draw T))
 
-;; 10.11 QJ2PIPE — 单线一键转埋管
-(defun c:QJ2PIPE (/ ss n i e pts fverts pid kv ent rad lay-lyr cnt)
+;; 10.11 QJ2PIPE — 单线一键转埋管 (批量置顶标注 + 穿井自动分断)
+(defun c:QJ2PIPE (/ ss n i e pts fverts pid kv ent rad lay-lyr cnt res-ents re)
   (qj:begin-tx)
   (qj:init-env)
   (princ "\n请选择要转换为埋管/保护管的直线/多段线: ")
@@ -4940,7 +5314,8 @@
     (progn
       (setq rad (* *QJ-PIPE-DN* *QJ-PIPE-RK*)
             lay-lyr (qj:lay-pipe-layer *QJ-PIPE-LAY*)
-            n (sslength ss) i 0 cnt 0)
+            n (sslength ss) i 0 cnt 0
+            *QJ-DEFER-TOPMOST* T *QJ-TOPMOST-QUEUE* nil)
       (while (< i n)
         (setq e (ssname ss i) pts (qj:get-ent-pts e))
         (if (>= (length pts) 2)
@@ -4954,13 +5329,17 @@
                            (cons "ZONE" *QJ-PIPE-ZONE*)))
             (setq ent (qj:draw-lwpoly fverts nil (* 0.25 *QJ-SCALE*) lay-lyr nil kv))
             (entdel e)
-            (if (and ent *QJ-PIPE-AUTOLAB*) (qj:make-route-label ent))
-            (setq cnt (1+ cnt))
+            (setq res-ents (qj:split-pipe-by-all-wells ent))
+            (if *QJ-PIPE-AUTOLAB*
+              (foreach re res-ents (qj:make-route-label re))
+            )
+            (setq cnt (+ cnt (length res-ents)))
           )
         )
         (setq i (1+ i))
       )
-      (princ (strcat "\n[完成] 已转换 " (itoa cnt) " 条埋管并添加侧旁标注！"))
+      (qj:flush-topmost)
+      (princ (strcat "\n[完成] 已转换 " (itoa cnt) " 段埋管并批量生成侧旁标注！"))
     )
   )
   (qj:end-tx)
@@ -4969,7 +5348,7 @@
 
 ;; 10.12 QJT2P — 桥架/电缆沟引出转埋管至设备
 (defun c:QJT2P (/ scene pick-p best-d best-pt best-el best-sys best-zone it kv pts n i proj d el1 el2
-                  pipe-pts p fverts pid p-ent rad lay-lyr corr-list hit)
+                  pipe-pts p fverts pid p-ent rad lay-lyr corr-list hit res-ents re)
   (qj:begin-tx)
   (qj:init-env)
   (setq scene (qj:scan-scene)
@@ -5002,16 +5381,32 @@
               (if (qj:dlg-pipe)
                 (progn
                   (setq pipe-pts (list best-pt))
-                  (setq p (getpoint best-pt "\n指定埋管路径下一点或目标设备位置: "))
-                  (while p
-                    (setq pipe-pts (append pipe-pts (list (qj:pt2d p))))
-                    (grdraw (nth (- (length pipe-pts) 2) pipe-pts) (last pipe-pts) 4 1)
-                    (if (setq hit (qj:describe-snap p scene))
-                      (princ (strcat "\n  [已吸附连通] -> " hit))
+                  (qj:update-preview pipe-pts 4 0.0 0.0)
+                  (while (progn
+                           (initget "Undo")
+                           (setq p (getpoint (last pipe-pts)
+                                     (if (= (length pipe-pts) 1)
+                                       "\n指定埋管路径下一点或目标设备位置 <回车取消>: "
+                                       "\n下一点 [回退(U)] <回车结束>: ")))
+                         )
+                    (cond
+                      ((= p "Undo")
+                       (if (> (length pipe-pts) 1)
+                         (progn
+                           (setq pipe-pts (reverse (cdr (reverse pipe-pts))))
+                           (qj:update-preview pipe-pts 4 0.0 0.0)
+                         )
+                         (princ "\n  [提示] 已回到引出起点。")
+                       ))
+                      ((and (listp p) (> (qj:dist2d (last pipe-pts) p) 1.0))
+                       (setq pipe-pts (append pipe-pts (list (qj:pt2d p))))
+                       (qj:update-preview pipe-pts 4 0.0 0.0)
+                       (if (setq hit (qj:describe-snap p scene))
+                         (princ (strcat "\n  [已吸附连通] -> " hit))
+                       ))
                     )
-                    (setq p (getpoint p "\n下一点 <回车结束>: "))
                   )
-                  (redraw)
+                  (qj:delete-by-kind "PREVIEW_GFX")
                   (if (>= (length pipe-pts) 2)
                     (progn
                       (qj:draw-node-entity best-pt "TRANS" "" best-sys best-el *QJ-PIPE-EL1* 0.0 best-zone)
@@ -5024,11 +5419,18 @@
                                      (cons "CNT" (itoa *QJ-PIPE-CNT*)) (cons "LAY" *QJ-PIPE-LAY*)
                                      (cons "EL1" (qj:fmt *QJ-PIPE-EL1* 2)) (cons "EL2" (qj:fmt *QJ-PIPE-EL2* 2))
                                      (cons "ZONE" *QJ-PIPE-ZONE*)))
-                      (setq p-ent (qj:draw-lwpoly fverts nil (* 0.25 *QJ-SCALE*) lay-lyr nil kv))
-                      (if (and p-ent *QJ-PIPE-AUTOLAB*) (qj:make-route-label p-ent))
-                      (princ (strcat "\n[完成] 转埋管 " pid " 已生成！水平长 "
-                                     (qj:fmt (* 0.001 (qj:poly-total-len (qj:get-ent-pts p-ent))) 2)
-                                     " m，垂直转换高差 " (qj:fmt (abs (- best-el *QJ-PIPE-EL1*)) 2) " m。"))
+                      (setq p-ent (qj:draw-lwpoly fverts nil (* 0.25 *QJ-SCALE*) lay-lyr nil kv)
+                            res-ents (qj:split-pipe-by-all-wells p-ent))
+                      (if *QJ-PIPE-AUTOLAB*
+                        (progn
+                          (setq *QJ-DEFER-TOPMOST* T *QJ-TOPMOST-QUEUE* nil)
+                          (foreach re res-ents (qj:make-route-label re))
+                          (qj:flush-topmost)
+                        )
+                      )
+                      (princ (strcat "\n[完成] 转埋管 " pid " 已生成"
+                                     (if (> (length res-ents) 1) (strcat " (穿井自动分断为 " (itoa (length res-ents)) " 段)") "")
+                                     "！垂直转换高差 " (qj:fmt (abs (- best-el *QJ-PIPE-EL1*)) 2) " m。"))
                     )
                   )
                 )
@@ -5911,8 +6313,9 @@
              (qj:draw-well-entity ctr *QJ-WELL-ID* *QJ-WELL-SYS*
                                   *QJ-WELL-W* *QJ-WELL-L* *QJ-WELL-H*
                                   *QJ-WELL-EL* *QJ-WELL-EXTRA* *QJ-WELL-ZONE*)
+             (qj:split-pipes-by-well ctr *QJ-WELL-W* *QJ-WELL-L*)
              (qj:rebuild-all-corridor-gfx)
-             (princ (strcat "\n[QJEDIT] 已按新尺寸重建电缆井 " *QJ-WELL-ID* " (" (qj:fmt *QJ-WELL-W* 0) "x" (qj:fmt *QJ-WELL-L* 0) "x" (qj:fmt *QJ-WELL-H* 0) ")。"))
+             (princ (strcat "\n[QJEDIT] 已按新尺寸重建电缆井 " *QJ-WELL-ID* " (" (qj:fmt *QJ-WELL-W* 0) "x" (qj:fmt *QJ-WELL-L* 0) "x" (qj:fmt *QJ-WELL-H* 0) ")并自动联动分断/裁齐关联埋管。"))
            )
          ))
         ((= kind "PIPE")
@@ -6344,12 +6747,12 @@
   (if (null opt) (setq opt "Trace"))
   (setq cnt 0)
   (cond
-    ((= opt "Trace") (setq cnt (qj:delete-by-kind "TRACE_GFX")))
+    ((= opt "Trace") (setq cnt (+ (qj:delete-by-kind "TRACE_GFX") (qj:delete-by-kind "PREVIEW_GFX"))))
     ((= opt "Cable") (setq cnt (+ (qj:delete-by-kind "CABLE") (qj:delete-by-kind "VDROP") (qj:delete-by-kind "TRACE_GFX"))))
     ((= opt "Label") (setq cnt (+ (qj:delete-by-kind "LABEL") (qj:delete-by-kind "EQ_LABEL") (qj:delete-by-kind "WELL_LABEL") (qj:delete-by-kind "NODE_LABEL"))))
     ((= opt "Table") (setq cnt (qj:delete-by-kind "TABLE_GFX")))
     ((= opt "All")
-     (foreach k '("TRACE_GFX" "CABLE" "VDROP" "LABEL" "EQ_LABEL" "WELL_LABEL" "NODE_LABEL" "NODE_GFX" "TABLE_GFX"
+     (foreach k '("TRACE_GFX" "PREVIEW_GFX" "CABLE" "VDROP" "LABEL" "EQ_LABEL" "WELL_LABEL" "NODE_LABEL" "NODE_GFX" "TABLE_GFX"
                   "TRAY_GFX" "TRENCH_GFX" "TRAY" "TRENCH" "WELL" "WELL_GFX" "PIPE" "EQ" "EQ_GFX" "NODE")
        (setq cnt (+ cnt (qj:delete-by-kind k)))
      ))

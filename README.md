@@ -4,7 +4,7 @@
 
 ## 目录与文件说明
 
-- `QJRouteMac.lsp`：纯 AutoLISP 主程序（v1.2.3-Mac，UTF-8 无 BOM，LF；默认 `1 单位 = 1 mm`，自动探测插件根目录）
+- `QJRouteMac.lsp`：纯 AutoLISP 主程序（v1.2.4-Mac，UTF-8 无 BOM，LF；默认 `1 单位 = 1 mm`，自动探测插件根目录）
 - `QJRouteMac.dcl`：9 个全中文 UTF-8 可视化 DCL 参数面板（缺失时自动回退内置 ASCII 面板）
 - `QJToolbar.app`：原生 Swift 编译的 **macOS 常驻悬浮置顶工具条**（CAD 输入 **`QJ`** 通过 LaunchServices 独立呼出，顶部 `常用 | 更多` 双页签固定高度防出屏、物理键码 `CGKeyCode` 防中文输入法吞字、内置辅助功能引导条与 1.5s 自动检测、支持本机持久证书签名避免升级掉权限）
 - `toolbar_src/QJToolbar.swift`：`QJToolbar.app` 完整源码
@@ -12,7 +12,12 @@
 - `companion/`：零第三方依赖 Python 3 伴生引擎（`qj_panel.py` + `index.html`、`qj_engine.py`、`qj_xlsx.py`）
 - `QJRouteMac_Template.csv`：标准电缆清册 CSV 导入示例模板
 
-## 核心亮点（v1.2.3）
+## 核心亮点（v1.2.4）
+
+- **实时实体预览（缩放/平移绝不消失）+ 埋管放井双向自动分断 + 13 类标准设备（含 `APW` 户外落地式动力箱）**
+  - 全面淘汰临时 `grdraw` 矢量，绘制桥架、电缆沟、埋管与桥架转管时改用**真实临时预览图元（含桥架/电缆沟真实宽度双线轮廓）**，滚轮放大、缩小、平移视图始终清晰可见，按 `U` 回退即时缩短，结束或按 `ESC` 自动彻底清除零残留；
+  - 在埋管上布置电缆井（`QJWELL`，支持按 `S` 改尺寸并自动吸附管/沟中心线），或先放井后画长埋管穿过井时，系统自动按井外壁精确分断/裁齐埋管、刷新两段独立标注并联动同步经过电缆的 `RIDS` 与 GB 50217 长度/弯头校核；
+  - `QJEQ` 新增第 13 类设备 **`APW`（户外落地式动力配电箱）**（默认 `APW-01`、`EL+0.00`、`800×500mm`、预留 `2.00m`、防雨双框+底座+`W`专属图例，切室外/室内设备自动联动 `OUT`/`1F` 区域）。
 
 - **只需记住 1 个命令：`QJ`（常驻双页签悬浮工具条，根治 macOS 权限与吞字）**
   - `c:QJ` 优先走 `/usr/bin/open` LaunchServices 独立启动，且 `QJToolbar.app` 内置 `getppid() != 1` 自解耦机制，彻底杜绝 AutoCAD 子进程 TCC 责任链劫持导致的“已勾选辅助功能仍弹窗”；
@@ -39,7 +44,7 @@
 | :--- | :--- | :--- |
 | 悬浮条与设置 | `QJ` / `QJINIT` / `QJSET` / `QJHELP` | 呼出常驻双页签悬浮条 / 初始化图层 / 全局设置 / 帮助 |
 | 路由绘制 | `QJTRAY`(`QJT`) / `QJTRENCH`(`QJG`) / `QJWELL`(`QJW`) / `QJPIPE`(`QJP`) / `QJT2P` / `QJMATCH` | 桥架 / 电缆沟 / 电缆井 / 直接画埋管 / 桥架转管 / 规格格式刷 |
-| 设备与敷设 | `QJEQ`(`QJE`) / `QJBIND` / `QJNODE` / `QJLINK`(`QJL`) / `QJAUTO` / `QJHR` | 12类编号设备 / 绑已有块 / 竖井 / 自动敷设 / 全图重算 / 一键显隐电缆 |
+| 设备与敷设 | `QJEQ`(`QJE`) / `QJBIND` / `QJNODE` / `QJLINK`(`QJL`) / `QJAUTO` / `QJHR` | 13类设备(含APW户外箱) / 绑已有块 / 竖井 / 自动敷设 / 全图重算 / 一键显隐电缆 |
 | 点查与校核 | `QJINFO`(`QJI`) / `QJEDIT` / `QJSPLIT` / `QJHEAT`(`QJH`) / `QJUPGRADE`(`QJU`) / `QJCHECK`(`QJC`) | 分层穿透点查 / 全对象改参数 / 打断并同步填充率 / 热力图 / 一键扩容 / 全图体检 |
 | 出表与协同 | `QJTABLE` / `QJPANEL` / `QJSYNC` / `QJLAB` / `QJSTAT` / `QJCLEAN` | 3类CAD中文表 / 伴生工作台与5-Sheet Excel / 零弹窗回写同步 / 防撞刷标 / 统计 / 清理 |
 
