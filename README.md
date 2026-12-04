@@ -1,55 +1,46 @@
 # QJRouteMac — macOS AutoCAD 电气桥架、电缆沟、电缆井、埋管与电缆自动敷设系统
 
-一款专为 **AutoCAD for Mac** 打造的电气桥架、电缆沟、电缆井、埋管及 2.5D 电缆自动敷设与工程校核系统（**100% 纯经典 AutoLISP + DXF，零 `vl-*/vla-*/vlax-*` 依赖**，搭配**零第三方依赖的 macOS 原生伴生工作台与多 Sheet Excel 报表引擎**），适用于工业厂房/变配电/建筑强弱电平面图及分布式光伏交流/直流并网路由设计。
+一款专为 **AutoCAD for Mac** 打造的电气桥架、电缆沟、电缆井、埋管及 2.5D 电缆自动敷设与工程校核系统（**100% 纯经典 AutoLISP + DXF，零 `vl-*/vla-*/vlax-*` 依赖**，搭配 **macOS 原生悬浮工具条 `QJToolbar.app`** 与**零依赖伴生工作台 / 5-Sheet Excel 报表引擎**）。
 
 ## 目录与文件说明
 
-- `QJRouteMac.lsp`：纯 AutoLISP 主程序（v1.2.0-Mac，UTF-8 无 BOM，LF；默认 `1 单位 = 1 mm`，共 35 条命令）
-- `QJRouteMac.dcl`：9 个全中文 UTF-8 可视化 DCL 参数面板（缺失时自动回退内置纯 ASCII 面板，防 Mac 乱码）
-- `QJRoutePanel.app`：macOS 原生伴生工作台启动包（在 AutoCAD 中运行 `QJPANEL` 或在 Finder 双击即可启动）
-- `companion/`：零第三方依赖 Python 3 伴生引擎
-  - `qj_panel.py` + `index.html`：macOS 伴生可视化工作台（电缆清册管理、热力看板、自检报告、双向 CAD 同步）
-  - `qj_engine.py`：Python 高性能 2.5D 多约束路由引擎（含双电源互斥 `MutexGroup`、电压降 `ΔU%`、`LVSingleLine.lsp` CSV 导入）
-  - `qj_xlsx.py`：零依赖标准 OOXML 5-Sheet Excel (`.xlsx`) 报表生成器（含样式、冻结窗格与原生 `SUM`/`SUMIF`/`COUNTIF` 公式）
+- `QJRouteMac.lsp`：纯 AutoLISP 主程序（v1.2.1-Mac，UTF-8 无 BOM，LF；默认 `1 单位 = 1 mm`）
+- `QJRouteMac.dcl`：9 个全中文 UTF-8 可视化 DCL 参数面板（缺失时自动回退内置 ASCII 面板）
+- `QJToolbar.app`：原生 Swift 编译的 **macOS 常驻悬浮置顶工具条**（CAD 输入 **`QJ`** 呼出，常驻不消失、可折叠、点 `×` 关闭、点击按钮直接在 CAD 中画图，内置英文输入源切换彻底防中文输入法拦截）
+- `toolbar_src/QJToolbar.swift`：`QJToolbar.app` 完整源码
+- `QJRoutePanel.app`：macOS 原生伴生工作台启动包（CAD 输入 `QJPANEL` 或 Finder 双击启动）
+- `companion/`：零第三方依赖 Python 3 伴生引擎（`qj_panel.py` + `index.html`、`qj_engine.py`、`qj_xlsx.py`）
 - `QJRouteMac_Template.csv`：标准电缆清册 CSV 导入示例模板
 
-## 核心特性（v1.2.0 — Phase 1 + Phase 2 + Phase 3 全部落地）
+## 核心亮点（v1.2.1）
 
-- **完整路由体系（桥架 + 电缆沟 + 电缆井 + 直接画埋管全连通）**：
-  - **桥架 (`QJTRAY` / `QJ2TRAY`)**：含 `100×50`、`100×100`、`150×100`~`800×200` 常用规格及自定义，分系统绘制、自动三通/四通/变径及异系统/异标高立交避让。
-  - **电缆沟 (`QJTRENCH` / `QJ2TRENCH`)**：含 `400×600`、`600×600`~`1200×1200` 规格，自动双线沟壁与入井裁口。
-  - **电缆井 (`QJWELL`)**：宽×长×深支持手改，桥架/沟/埋管接入或经过井外壁自动拓扑连通并计单次过井盘留。
-  - **直接画埋管 (`QJPIPE` / `QJPIPEQ` / `QJT2P`)**：直接连续绘制圆角埋管，起终点实时回显吸附连通目标。
-- **12 类设备专属编号 & 侧旁防遮挡标注**：
-  - `AH/AA/AP/AL/APE/INV/BWG/HLX/XB/M/KX/EQ` 专属前缀与符号，`QJBIND` 无损绑定已有图块；全部标注自动沿外侧偏移，绝不遮盖图形。
-- **Phase 2 工程级规范自检、热力图与一键扩容**：
-  - **`QJHEAT`（填充率热力图）**：在 `QJ_CHECK` 层按**绿（安全）/ 黄（预警）/ 红（超载）**渲染全图桥架填充率与埋管穿管率，并标注推荐扩容规格，支持当场一键扩容；
-  - **`QJUPGRADE`（一键自动扩容）**：自动将全部超载桥架按国标规格升档并重建双线配件与标注，同步反推升级穿管率超限或管径 `< 1.5D` 的埋管管径；
-  - **`QJCHECK`（全图真实拓扑与规范体检）**：BFS 排查孤岛设备、物理断连子网（红圈定位断口）、强弱电隔离拆分、单端竖井、重号、超载桥架、埋管穿管率/1.5D 不足及 **GB 50217 埋管弯头与无过线盒长度限值**（`0弯≤30m / 1弯≤20m / 2弯≤15m / ≥3弯≤8m`）。
-- **Phase 3 macOS 伴生工作台与 5-Sheet Excel 报表 (`QJPANEL` / `QJSYNC`)**：
-  - AutoCAD 中运行 **`QJPANEL`** 自动导出 v1.2 拓扑快照并唤起 **`QJRoutePanel.app`**；
-  - 支持上百条电缆可视化管理、`LVSingleLine.lsp` 回路表一键导入、**双电源/消防主备回路物理分离 (`MutexGroup`)** 与真实路径**电压降 `ΔU%`** 验算；
-  - **一键导出专业 5-Sheet 带公式 `.xlsx` 报表**（无需安装 `openpyxl`）：① 电缆清册明细（含 `SUM`）、② 电缆采购汇总（含跨表 `SUMIF`/`COUNTIF`）、③ 桥架与电缆沟 BOM 及支吊架估算、④ 埋管与电缆井清单及校核、⑤ 全图工程自检报告；
-  - 点击“生成 CAD 回写”后在 AutoCAD 运行 **`QJSYNC`**，一键把扩容后的规格与批量寻路方案写回 DWG！
+- **只需记住 1 个命令：`QJ`（常驻悬浮工具条）**
+  - 在 AutoCAD for Mac 中输入 **`QJ`** 呼出原生毛玻璃悬浮面板 `QJToolbar.app`，永远浮在 CAD 窗口上方、画图时绝不消失、支持收起/展开与记忆屏幕位置，点击左上角 `×` 才关闭；
+  - 将高频功能按工作流分为 **① 路由绘制 / ② 设备与敷设 / ③ 点查与校核 / ④ 出表与伴生台**，低频命令折叠在“更多命令”抽屉内；同时提供 10 个 3 键极速短别名（`QJT`/`QJG`/`QJW`/`QJP`/`QJE`/`QJL`/`QJI`/`QJC`/`QJH`/`QJU`）。
+  - *首次点击按钮向 AutoCAD 发送命令时，按系统提示在「系统设置 → 隐私与安全性 → 辅助功能」勾选一次 `QJToolbar` 即可永久生效。*
+- **一眼看清全图路由标高与尺寸 (`QJINFO` + 增强侧旁标注)**
+  - 桥架、电缆沟、埋管、电缆井侧旁防遮挡标注全面带齐**编号 + 规格 + 标高**（如 `T-001 P-CT-300x150 EL+3.60`、`P-001 SC50-FC EL-0.10`）；
+  - 新增 **`QJINFO`**（短别名 `QJI`）：连续点选图上任意双线桥架/电缆沟/埋管/电缆井/竖井/设备，即时高亮并在命令行与图面气泡显示尺寸、标高、长度、穿缆根数、填充率与弯头数。
+- **Phase 2 工程级规范自检、热力图与一键扩容 (`QJHEAT` / `QJUPGRADE` / `QJCHECK`)**
+  - `QJHEAT` 按绿/黄/红渲染桥架填充率与埋管穿管率热力图；
+  - `QJUPGRADE` 一键自动扩容超载桥架与升档超载埋管，自动清除旧红标、重建双线轮廓并置顶同步刷新全部文字标注；
+  - `QJCHECK` 基于真实 BFS 拓扑图排查孤岛、断连子网、系统隔离、单端竖井、重号、桥架/埋管超载及 GB 50217 埋管弯头/无过线盒长度限值。
+- **Phase 3 零依赖 macOS 伴生工作台与 5-Sheet Excel 报表 (`QJPANEL` / `QJSYNC`)**
+  - `QJPANEL` 导出 v1.2 拓扑快照并打开 `QJRoutePanel.app`，支持 `LVSingleLine.lsp` 导入、双电源互斥路由（`MutexGroup`）、真实路径电压降 `ΔU%` 验算与**零依赖 5-Sheet 带公式 `.xlsx` 导出**；
+  - 点击「生成 CAD 回写」后在 AutoCAD 输入 **`QJSYNC`**，**零选文件弹窗直接自动同步**扩容规格、双线、标注与批量电缆。
 
-## 命令一览（共 35 条）
+## 常用命令速查（推荐直接输入 `QJ` 用悬浮工具条点击）
 
-| 类别 | 命令 | 说明 |
+| 类别 | 命令（括号内为 3 键短别名） | 说明 |
 | :--- | :--- | :--- |
-| 初始化与配置 | `QJINIT` / `QJSET` / `QJHELP` | 初始化图层线型安全字体 / 全局参数设置 / 命令行速查帮助 |
-| 桥架与电缆沟 | `QJTRAY` / `QJ2TRAY` / `QJTRENCH` / `QJ2TRENCH` | 连续绘制或单线转换双线桥架与电缆沟（按 `S` 随时换规格） |
-| 电缆井与埋管 | `QJWELL` / `QJPIPE` / `QJPIPEQ` / `QJ2PIPE` / `QJT2P` | 布置可改尺寸电缆井 / 直接连续画埋管 / 极速直画 / 转换 / 桥架沟转埋管 |
-| 编辑与标注 | `QJEDIT` / `QJREDRAW` / `QJLAB` | 修改桥架/沟/井/埋管并联动重建 / 重建双线配件 / 刷新全图侧旁标注 |
-| 设备与竖井 | `QJEQ` / `QJBIND` / `QJNODE` | 布置 12 类专属编码设备 / 无损绑定已有图块 / 跨层竖井与标高节点 |
-| 敷设与校核 | `QJLINK` / `QJAUTO` / `QJIMPORT` / `QJMATDROP` / `QJCHECK` / `QJHEAT` / `QJUPGRADE` / `QJDIAG` | 自动敷设 / 重算 / CSV导入 / 虚拟引出转实管 / 全图体检 / 热力图 / 一键扩容 / 拓扑诊断 |
-| 巡检与改道 | `QJTRACE` / `QJREROUTE` / `QJHR` | 高亮巡检 2.5D 路径及明细 / 必经点或避让改道锁定 / 显隐电缆层 |
-| macOS 面板与出表 | `QJPANEL` / `QJSYNC` / `QJSTAT` / `QJTABLE` / `QJEXPORT` / `QJCLEAN` | 启动伴生工作台 / 回写同步 DWG / 统计汇总 / CAD 表格 / 导出快照 / 分类清理 |
+| 悬浮条与设置 | `QJ` / `QJINIT` / `QJSET` / `QJHELP` | 呼出常驻悬浮工具条 / 初始化图层 / 全局设置 / 帮助 |
+| 路由绘制 | `QJTRAY`(`QJT`) / `QJTRENCH`(`QJG`) / `QJWELL`(`QJW`) / `QJPIPE`(`QJP`) / `QJPIPEQ` / `QJT2P` | 桥架 / 电缆沟 / 可改尺寸电缆井 / 直接画埋管 / 极速埋管 / 桥架转管 |
+| 设备与敷设 | `QJEQ`(`QJE`) / `QJBIND` / `QJNODE` / `QJLINK`(`QJL`) / `QJAUTO` / `QJIMPORT` | 12类编号设备 / 绑已有块 / 竖井 / 自动敷设 / 全图重算 / CSV导入 |
+| 点查与校核 | `QJINFO`(`QJI`) / `QJEDIT` / `QJHEAT`(`QJH`) / `QJUPGRADE`(`QJU`) / `QJCHECK`(`QJC`) / `QJDIAG` | 连续点查标高尺寸 / 改规格 / 热力图 / 一键扩容 / 全图体检 / 拓扑诊断 |
+| 出表与协同 | `QJTABLE` / `QJPANEL` / `QJSYNC` / `QJLAB` / `QJSTAT` / `QJCLEAN` | 3类CAD中文表 / 伴生工作台与5-Sheet Excel / 零弹窗回写同步 / 刷新标注 / 统计 / 清理 |
 
-## 安装与快速开始
+## 快速开始
 
-1. 将仓库目录保留完整（含 `QJRouteMac.lsp`、`QJRouteMac.dcl`、`QJRoutePanel.app`、`companion/`）。
-2. 在 AutoCAD for Mac 命令行输入 `APPLOAD` 加载 `QJRouteMac.lsp`。
-3. 完整闭环体验：
-   - 运行 `QJINIT` → 绘制桥架/电缆沟/电缆井/埋管 → 布置或绑定设备；
-   - 运行 `QJCHECK` / `QJHEAT` 检查连通性与填充率热力图，超载段运行 `QJUPGRADE` 一键扩容；
-   - 运行 `QJPANEL` 打开 macOS 伴生工作台，批量管理电缆/配置双电源互斥、一键导出 **5-Sheet Excel (`.xlsx`)**，或生成同步文件回 CAD 运行 `QJSYNC` 写回图纸。
+1. 在 AutoCAD for Mac 命令行输入 `APPLOAD` 加载 `QJRouteMac.lsp`。
+2. 输入 **`QJ`** 弹出常驻悬浮工具条（首次点击按钮按提示在 macOS「系统设置 → 隐私与安全性 → 辅助功能」勾选 `QJToolbar` 即可）。
+3. 直接在悬浮工具条点击画桥架、电缆沟、电缆井、埋管、放设备、连电缆、点查标高、热力图扩容、开伴生工作台导 5-Sheet Excel 或一键回写同步！

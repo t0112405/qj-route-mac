@@ -31,6 +31,7 @@ from qj_engine import QJProjectEngine, parse_spec_metrics
 from qj_xlsx import export_excel_report
 
 LATEST_PTR = "/tmp/qj_route_latest.txt"
+SYNC_LATEST_CSV = "/tmp/qj_route_sync_latest.csv"
 
 
 def make_demo_snapshot() -> dict[str, Any]:
@@ -128,15 +129,18 @@ class PanelState:
 
 
 def _out_dir_and_base(state: PanelState) -> tuple[str, str]:
-    d = state.engine.data.get("dwg_dir") or ""
     b = state.engine.data.get("dwg_base") or "QJRouteMac"
-    if not d or not os.path.isdir(d):
-        if state.snapshot_path and os.path.isdir(os.path.dirname(state.snapshot_path)):
-            d = os.path.dirname(state.snapshot_path)
-        else:
-            d = os.path.expanduser("~/Desktop")
-            if not os.path.isdir(d):
-                d = "/tmp"
+    d = ""
+    if state.snapshot_path and os.path.isdir(os.path.dirname(state.snapshot_path)):
+        d = os.path.dirname(state.snapshot_path)
+    if not d:
+        cand = state.engine.data.get("dwg_dir") or ""
+        if cand and os.path.isdir(cand):
+            d = cand
+    if not d:
+        d = os.path.expanduser("~/Desktop")
+        if not os.path.isdir(d):
+            d = "/tmp"
     return d, b
 
 
@@ -309,10 +313,15 @@ def make_handler(state: PanelState):
                     d, b = _out_dir_and_base(state)
                     out_path = os.path.join(d, f"{b}_qj_sync.csv")
                     state.engine.export_cad_sync_csv(out_path)
+                    # 同步写入固定纯 ASCII 路径镜像，AutoCAD 中运行 QJSYNC 零弹窗直接更新!
+                    try:
+                        state.engine.export_cad_sync_csv(SYNC_LATEST_CSV)
+                    except Exception:
+                        pass
                     state.last_sync_path = out_path
                     self._send_json({
                         "ok": True, "path": out_path,
-                        "message": f"已生成 CAD 回写文件: {out_path} — 切回 AutoCAD 运行 QJSYNC 即可一键更新图纸！",
+                        "message": f"已生成 CAD 回写方案（切回 AutoCAD 输入 QJSYNC 即可零弹窗直接更新图纸）！",
                         "state": state.payload(),
                     })
                     return
