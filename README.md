@@ -4,32 +4,33 @@
 
 ## 目录与文件说明
 
-- `QJRouteMac.lsp`：纯 AutoLISP 主程序（v1.2.2-Mac，UTF-8 无 BOM，LF；默认 `1 单位 = 1 mm`）
+- `QJRouteMac.lsp`：纯 AutoLISP 主程序（v1.2.3-Mac，UTF-8 无 BOM，LF；默认 `1 单位 = 1 mm`，自动探测插件根目录）
 - `QJRouteMac.dcl`：9 个全中文 UTF-8 可视化 DCL 参数面板（缺失时自动回退内置 ASCII 面板）
-- `QJToolbar.app`：原生 Swift 编译的 **macOS 常驻悬浮置顶工具条**（CAD 输入 **`QJ`** 呼出，顶部 `常用 | 更多` 双页签固定高度绝不溢出屏幕/Dock、四边可视区域自适应防出屏、悬停高亮无黑点、点 `×` 关闭、点击按钮直接在 CAD 中画图）
+- `QJToolbar.app`：原生 Swift 编译的 **macOS 常驻悬浮置顶工具条**（CAD 输入 **`QJ`** 通过 LaunchServices 独立呼出，顶部 `常用 | 更多` 双页签固定高度防出屏、物理键码 `CGKeyCode` 防中文输入法吞字、内置辅助功能引导条与 1.5s 自动检测、支持本机持久证书签名避免升级掉权限）
 - `toolbar_src/QJToolbar.swift`：`QJToolbar.app` 完整源码
-- `QJRoutePanel.app`：macOS 原生伴生工作台启动包（CAD 输入 `QJPANEL` 或 Finder 双击启动）
+- `QJRoutePanel.app`：macOS 原生伴生工作台启动包（CAD 输入 `QJPANEL` 或 Finder 双击启动，端口自动记录防多开）
 - `companion/`：零第三方依赖 Python 3 伴生引擎（`qj_panel.py` + `index.html`、`qj_engine.py`、`qj_xlsx.py`）
 - `QJRouteMac_Template.csv`：标准电缆清册 CSV 导入示例模板
 
-## 核心亮点（v1.2.2）
+## 核心亮点（v1.2.3）
 
-- **只需记住 1 个命令：`QJ`（常驻双页签悬浮工具条）**
-  - 在 AutoCAD for Mac 中输入 **`QJ`** 呼出原生毛玻璃悬浮面板 `QJToolbar.app`，顶部采用 **`常用` | `更多`** 双页签切换（固定紧凑高度、四边 `NSScreen.visibleFrame` 自动防出屏/防被 Dock 遮挡），并修复了悬停黑点问题；
-  - `常用` 页签覆盖核心高频操作（含新增 **`打断桥架 (QJSPLIT)`** 与 **`显隐电缆 (QJHR)`**），`更多` 页签覆盖进阶及清理命令；同时提供 10 个 3 键极速短别名（`QJT`/`QJG`/`QJW`/`QJP`/`QJE`/`QJL`/`QJI`/`QJC`/`QJH`/`QJU`）。
-  - *首次点击按钮向 AutoCAD 发送命令时，按系统提示在「系统设置 → 隐私与安全性 → 辅助功能」勾选一次 `QJToolbar` 即可永久生效。*
-- **桥架/电缆沟交叉自动逐段独立标注 + `QJSPLIT` 交叉口一键打断**
-  - 当桥架或电缆沟与其他桥架/电缆沟形成 **十字交叉、上下跨越、T 形三通或折弯分段** 时，系统自动按交点将每一有效分段独立标注（如交叉口左右各标一份），画新交叉桥架时自动刷新被交叉旧桥架的分段标注；
-  - 新增 **`QJSPLIT`**：在交叉口或任意指定位置将一根长桥架/电缆沟一键打断为两根独立编号的桥架（自动吸附 600mm 内交叉点并插值标高），便于两段分别修改不同规格与独立核算填充率。
-- **分层穿透点查 `QJINFO` + `QJEDIT` 穿透电缆防遮挡**
-  - **`QJINFO`**（短别名 `QJI`）升级为**分层穿透空间点查**：点一下图面重叠区域，直接同时列出该处**设备/电缆井/竖井 + 底层路由规格/标高/填充率 + 所有途径/关联电缆清单**，支持随时按键切换 `[全部(A) / 仅路由(R) / 仅设备(E) / 仅电缆(C)]` 过滤，并用 45° 斜引线在空白处输出标注气泡；
-  - **`QJEDIT`** 支持自动穿透覆盖在桥架/电缆沟/埋管上方的电缆线与垂直引下线，直接改底层路由规格与标高。
+- **只需记住 1 个命令：`QJ`（常驻双页签悬浮工具条，根治 macOS 权限与吞字）**
+  - `c:QJ` 优先走 `/usr/bin/open` LaunchServices 独立启动，且 `QJToolbar.app` 内置 `getppid() != 1` 自解耦机制，彻底杜绝 AutoCAD 子进程 TCC 责任链劫持导致的“已勾选辅助功能仍弹窗”；
+  - 升级为**等待 AutoCAD 置前 + 物理键码 (`CGKeyCode`) 投递**，第三方中文输入法下也能零丢字执行命令；面板内置授权状态引导条（一键打开辅助功能设置 / 定位 App / 1.5s 自动检测解锁）；
+  - `常用` 页签内置 **`格式刷 (QJMATCH)`**、**`打断桥架 (QJSPLIT)`**、**`显隐电缆 (QJHR)`** 等 24 个高频按钮，`更多` 页签覆盖单线转换、巡检改道与系统工具；同时保留 10 个 3 键极速短别名（`QJT`/`QJG`/`QJW`/`QJP`/`QJE`/`QJL`/`QJI`/`QJC`/`QJH`/`QJU`）。
+- **防碰撞交叉逐段标注 + `QJSPLIT` 自动同步填充率 + `QJMATCH` 规格格式刷**
+  - 十字交叉、上下跨越、T 形三通与折弯分段自动逐段独立标注，并新增**防碰撞自动翻侧**（遇到相邻平行/交叉桥架挡字时自动翻转至对侧）；批量标注刷新采用末尾一次性 `DRAWORDER` 置顶，大图提速 5–10 倍；
+  - **`QJSPLIT`** 交叉口吸附打断后，**自动同步重算经过该段的全部电缆 `RIDS`**，两段桥架填充率即刻精确无误差；
+  - 新增 **`QJMATCH`**：点选一根桥架/电缆沟/埋管作为源格式，连续点选同类路由一键刷成同规格、同标高、同系统（保留各自独立编号并联动重建双线与标注）。
+- **全能穿透点查 `QJINFO` + 全对象 `QJEDIT`**
+  - **`QJINFO`**（短别名 `QJI`）分层穿透显示重叠区域的设备/电缆井/竖井 + 底层路由 + 关联电缆，且支持直接点击空地上的裸电缆/虚拟引出段命中；
+  - **`QJEDIT`** 支持直接编辑**桥架、电缆沟、电缆井、埋管、设备 (`EQ`) 及跨层竖井 (`NODE`)**，穿透电缆防误选，修改后自动清除旧红标并联动刷新交叉标注。
 - **Phase 2 工程级规范自检、热力图与一键扩容 (`QJHEAT` / `QJUPGRADE` / `QJCHECK`)**
   - `QJHEAT` 按绿/黄/红渲染桥架填充率与埋管穿管率热力图；
-  - `QJUPGRADE` 一键自动扩容超载桥架与升档超载埋管，自动清除旧红标、重建双线轮廓并置顶同步刷新全部文字标注；
+  - `QJUPGRADE` 一键自动扩容超载桥架与升档超载埋管，自动清除旧红标、重建双线轮廓并批量置顶刷新全部文字标注；
   - `QJCHECK` 基于真实 BFS 拓扑图排查孤岛、断连子网、系统隔离、单端竖井、重号、桥架/埋管超载及 GB 50217 埋管弯头/无过线盒长度限值。
 - **Phase 3 零依赖 macOS 伴生工作台与 5-Sheet Excel 报表 (`QJPANEL` / `QJSYNC`)**
-  - `QJPANEL` 导出 v1.2 拓扑快照并打开 `QJRoutePanel.app`，支持 `LVSingleLine.lsp` 导入、双电源互斥路由（`MutexGroup`）、真实路径电压降 `ΔU%` 验算与**零依赖 5-Sheet 带公式 `.xlsx` 导出**；
+  - `QJPANEL` 导出 v1.2 拓扑快照并打开 `QJRoutePanel.app`（记录运行端口防止多开），支持 `LVSingleLine.lsp` 导入、双电源互斥路由（`MutexGroup`）、含交流电缆感抗项 `X·sinφ` 的真实路径电压降 `ΔU%` 验算与**零依赖 5-Sheet 带公式 `.xlsx` 导出**；
   - 点击「生成 CAD 回写」后在 AutoCAD 输入 **`QJSYNC`**，**零选文件弹窗直接自动同步**扩容规格、双线、标注与批量电缆。
 
 ## 常用命令速查（推荐直接输入 `QJ` 用悬浮工具条点击）
@@ -37,10 +38,10 @@
 | 类别 | 命令（括号内为 3 键短别名） | 说明 |
 | :--- | :--- | :--- |
 | 悬浮条与设置 | `QJ` / `QJINIT` / `QJSET` / `QJHELP` | 呼出常驻双页签悬浮条 / 初始化图层 / 全局设置 / 帮助 |
-| 路由绘制 | `QJTRAY`(`QJT`) / `QJTRENCH`(`QJG`) / `QJWELL`(`QJW`) / `QJPIPE`(`QJP`) / `QJSPLIT` / `QJT2P` | 桥架 / 电缆沟 / 电缆井 / 直接画埋管 / 交叉口打断分段 / 桥架转管 |
+| 路由绘制 | `QJTRAY`(`QJT`) / `QJTRENCH`(`QJG`) / `QJWELL`(`QJW`) / `QJPIPE`(`QJP`) / `QJT2P` / `QJMATCH` | 桥架 / 电缆沟 / 电缆井 / 直接画埋管 / 桥架转管 / 规格格式刷 |
 | 设备与敷设 | `QJEQ`(`QJE`) / `QJBIND` / `QJNODE` / `QJLINK`(`QJL`) / `QJAUTO` / `QJHR` | 12类编号设备 / 绑已有块 / 竖井 / 自动敷设 / 全图重算 / 一键显隐电缆 |
-| 点查与校核 | `QJINFO`(`QJI`) / `QJEDIT` / `QJHEAT`(`QJH`) / `QJUPGRADE`(`QJU`) / `QJCHECK`(`QJC`) / `QJDIAG` | 分层穿透点查 / 穿透改规格 / 热力图 / 一键扩容 / 全图体检 / 拓扑诊断 |
-| 出表与协同 | `QJTABLE` / `QJPANEL` / `QJSYNC` / `QJLAB` / `QJSTAT` / `QJCLEAN` | 3类CAD中文表 / 伴生工作台与5-Sheet Excel / 零弹窗回写同步 / 刷新标注 / 统计 / 清理 |
+| 点查与校核 | `QJINFO`(`QJI`) / `QJEDIT` / `QJSPLIT` / `QJHEAT`(`QJH`) / `QJUPGRADE`(`QJU`) / `QJCHECK`(`QJC`) | 分层穿透点查 / 全对象改参数 / 打断并同步填充率 / 热力图 / 一键扩容 / 全图体检 |
+| 出表与协同 | `QJTABLE` / `QJPANEL` / `QJSYNC` / `QJLAB` / `QJSTAT` / `QJCLEAN` | 3类CAD中文表 / 伴生工作台与5-Sheet Excel / 零弹窗回写同步 / 防撞刷标 / 统计 / 清理 |
 
 ## 快速开始
 

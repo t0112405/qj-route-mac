@@ -46,13 +46,40 @@
 ;;; 1. 全局会话配置与国标工程参数库
 ;;; ============================================================================
 
-(setq *QJ-VERSION* "1.2.2-Mac")
+(setq *QJ-VERSION* "1.2.3-Mac")
 (setq *QJ-APP* "QJ_ROUTE_APP")
-(setq *QJ-DCL-PATH* "/Users/zhujie/notebooklm learn/cadlisp/qj-route-mac/QJRouteMac.dcl")
+(setq *QJ-DEFER-TOPMOST* nil)
+(setq *QJ-TOPMOST-QUEUE* nil)
+
+;; 便携路径探测: 优先按 QJRouteMac.lsp 所在目录自动解析，找不到再回退默认路径
+(defun qj:dir-of-path (p / i n pos ch)
+  (if (not (and p (= (type p) 'STR)))
+    nil
+    (progn
+      (setq n (strlen p) i n pos nil)
+      (while (and (> i 0) (null pos))
+        (setq ch (substr p i 1))
+        (if (or (= ch "/") (= ch "\\")) (setq pos i))
+        (setq i (1- i))
+      )
+      (if pos (substr p 1 pos) nil)
+    )
+  )
+)
+(setq *QJ-ROOT-DIR*
+  (cond
+    ((findfile "/Users/zhujie/notebooklm learn/cadlisp/qj-route-mac/QJToolbar.app")
+     "/Users/zhujie/notebooklm learn/cadlisp/qj-route-mac/")
+    ((and (findfile "QJRouteMac.lsp") (qj:dir-of-path (findfile "QJRouteMac.lsp")))
+     (qj:dir-of-path (findfile "QJRouteMac.lsp")))
+    (T "/Users/zhujie/notebooklm learn/cadlisp/qj-route-mac/")
+  )
+)
+(setq *QJ-DCL-PATH*     (strcat *QJ-ROOT-DIR* "QJRouteMac.dcl"))
 (setq *QJ-DCL-PATH-ALT* "/Users/zhujie/notebooklm learn/cadlisp/QJRouteMac.dcl")
-(setq *QJ-PANEL-APP* "/Users/zhujie/notebooklm learn/cadlisp/qj-route-mac/QJRoutePanel.app")
-(setq *QJ-PANEL-SCRIPT* "/Users/zhujie/notebooklm learn/cadlisp/qj-route-mac/companion/qj_panel.py")
-(setq *QJ-TOOLBAR-APP* "/Users/zhujie/notebooklm learn/cadlisp/qj-route-mac/QJToolbar.app")
+(setq *QJ-PANEL-APP*    (strcat *QJ-ROOT-DIR* "QJRoutePanel.app"))
+(setq *QJ-PANEL-SCRIPT* (strcat *QJ-ROOT-DIR* "companion/qj_panel.py"))
+(setq *QJ-TOOLBAR-APP*  (strcat *QJ-ROOT-DIR* "QJToolbar.app"))
 
 ;; 图纸与标注默认参数 (1单位 = 1mm)
 (if (null *QJ-SCALE*)       (setq *QJ-SCALE*       100.0))  ; 出图比例分母 (100 = 1:100)
@@ -341,6 +368,7 @@
 )
 
 (defun qj:end-tx (/ st)
+  (setq *QJ-DEFER-TOPMOST* nil *QJ-TOPMOST-QUEUE* nil)
   (if *QJ-TX-STATE*
     (progn
       (setq st *QJ-TX-STATE*)
@@ -1093,6 +1121,11 @@
   )
 )
 
+(defun qj:flush-topmost (/ q)
+  (setq q *QJ-TOPMOST-QUEUE* *QJ-TOPMOST-QUEUE* nil *QJ-DEFER-TOPMOST* nil)
+  (if q (qj:move-ents-to-top q))
+)
+
 (defun qj:draw-line (p1 p2 layer col kv / ed)
   (if kv (regapp *QJ-APP*))
   (setq ed
@@ -1194,7 +1227,12 @@
     )
   )
   (setq res (entmakex ed))
-  (if (and res *QJ-LABEL-MASK*) (qj:move-ents-to-top (list res)))
+  (if (and res *QJ-LABEL-MASK*)
+    (if *QJ-DEFER-TOPMOST*
+      (setq *QJ-TOPMOST-QUEUE* (cons res *QJ-TOPMOST-QUEUE*))
+      (qj:move-ents-to-top (list res))
+    )
+  )
   res
 )
 
@@ -2530,16 +2568,47 @@
   (reverse spans)
 )
 
+;; 辅助: 计算候选标注点距其它桥架/电缆沟外轮廓的最小净距 (用于交叉口标注防碰撞自动翻侧!)
+(defun qj:label-min-clearance (pt exclude-hdl ss / best n j oe okv okind ohdl opts opn ow k proj d)
+  (setq best 1e18)
+  (if ss
+    (progn
+      (setq n (sslength ss) j 0)
+      (while (< j n)
+        (setq oe (ssname ss j) okv (qj:read-kv oe)
+              okind (qj:assoc-get "KIND" okv "")
+              ohdl  (strcase (qj:ent-handle oe)))
+        (if (and (member okind '("TRAY" "TRENCH")) (/= ohdl exclude-hdl))
+          (progn
+            (setq opts (qj:get-ent-pts oe) opn (length opts)
+                  ow   (qj:parse-real (qj:assoc-get "W" okv "300") 300.0)
+                  k    0)
+            (while (< k (1- opn))
+              (setq proj (qj:pt-seg-proj pt (nth k opts) (nth (1+ k) opts))
+                    d    (- (nth 0 proj) (* 0.5 ow)))
+              (if (< d best) (setq best d))
+              (setq k (1+ k))
+            )
+          )
+        )
+        (setq j (1+ j))
+      )
+    )
+  )
+  best
+)
+
 ;; 绘制单条路由实体(桥架/电缆沟/埋管)的侧旁防遮挡标注
-;; 桥架/电缆沟在十字交叉、T接三通或拐弯产生分段时，每个有效分段均独立标注!
-(defun qj:make-route-label (ent / kv kind rid hdl pts n i best-i best-d d p1 p2 mid ang n-up off-d lpt
-                                  txt sys tt w h el1 el2 mat dn cnt lay th
+;; 桥架/电缆沟在十字交叉、T接三通或拐弯产生分段时，每个有效分段均独立标注，并自动避让碰撞侧!
+(defun qj:make-route-label (ent / kv kind rid hdl pts n i best-i best-d d p1 p2 mid ang n-up off-d lpt lpt2
+                                  c1 c2 att ss txt sys tt w h el1 el2 mat dn cnt lay th
                                   spans min-span drawn-cnt sp best-sp)
   (setq kv (qj:read-kv ent) kind (qj:assoc-get "KIND" kv "")
-        rid (qj:assoc-get "ID" kv "") hdl (qj:ent-handle ent))
+        rid (qj:assoc-get "ID" kv "") hdl (strcase (qj:ent-handle ent)))
   (cond
     ((member kind '("TRAY" "TRENCH"))
      (setq spans    (qj:corridor-label-spans ent)
+           ss       (qj:ssget-curtab (list '(0 . "LWPOLYLINE,LINE") (list -3 (list *QJ-APP*))))
            sys      (qj:assoc-get "SYS" kv (if (= kind "TRAY") "P" "ALL"))
            tt       (qj:assoc-get "TTYPE" kv "CT")
            w        (qj:parse-real (qj:assoc-get "W" kv (if (= kind "TRAY") "300" "600")) 300.0)
@@ -2556,34 +2625,52 @@
                  mid (list (* 0.5 (+ (car p1) (car p2))) (* 0.5 (+ (cadr p1) (cadr p2))))
                  ang (angle p1 p2) n-up (qj:upright-normal ang)
                  lpt (qj:vadd mid (qj:vscale n-up off-d))
-                 txt (if (= kind "TRAY")
+                 att 8
+                 c1  (qj:label-min-clearance lpt hdl ss))
+           (if (< c1 (* 0.85 th))
+             (progn
+               (setq lpt2 (qj:vsub mid (qj:vscale n-up off-d))
+                     c2   (qj:label-min-clearance lpt2 hdl ss))
+               (if (> c2 (+ c1 20.0)) (setq lpt lpt2 att 2))
+             )
+           )
+           (setq txt (if (= kind "TRAY")
                        (strcat (if (/= rid "") (strcat rid " ") "") sys "-" tt "-" (qj:fmt w 0) "x" h
                                " EL" (qj:fmt-el el1)
                                (if (> (abs (- el1 el2)) 0.01) (strcat "->" (qj:fmt-el el2)) ""))
                        (strcat (if (/= rid "") (strcat rid " ") "") "电缆沟 " (qj:fmt w 0) "x" h
                                " EL" (qj:fmt-el el1)
                                (if (> (abs (- el1 el2)) 0.01) (strcat "->" (qj:fmt-el el2)) ""))))
-           (qj:draw-mtext lpt txt th ang "QJ_ANNO" (if (= kind "TRAY") (qj:sys-color sys) 32) 8
+           (qj:draw-mtext lpt txt th ang "QJ_ANNO" (if (= kind "TRAY") (qj:sys-color sys) 32) att
                           (list (cons "KIND" "LABEL") (cons "PARENT" hdl) (cons "RID" rid)))
            (setq drawn-cnt (1+ drawn-cnt))
          )
        )
      )
-     ;; 若整条桥架/沟很短(无 >=min-span 分段)，仍保留最长段 1 个标注
+     ;; 若整条桥架/沟很短(无 >=min-span 分段)，仍保留最长段 1 个标注 (同样防撞翻侧)
      (if (and (= drawn-cnt 0) best-sp)
        (progn
          (setq p1 (nth 0 best-sp) p2 (nth 1 best-sp) el1 (nth 3 best-sp) el2 (nth 4 best-sp)
                mid (list (* 0.5 (+ (car p1) (car p2))) (* 0.5 (+ (cadr p1) (cadr p2))))
                ang (angle p1 p2) n-up (qj:upright-normal ang)
                lpt (qj:vadd mid (qj:vscale n-up off-d))
-               txt (if (= kind "TRAY")
+               att 8
+               c1  (qj:label-min-clearance lpt hdl ss))
+         (if (< c1 (* 0.85 th))
+           (progn
+             (setq lpt2 (qj:vsub mid (qj:vscale n-up off-d))
+                   c2   (qj:label-min-clearance lpt2 hdl ss))
+             (if (> c2 (+ c1 20.0)) (setq lpt lpt2 att 2))
+           )
+         )
+         (setq txt (if (= kind "TRAY")
                      (strcat (if (/= rid "") (strcat rid " ") "") sys "-" tt "-" (qj:fmt w 0) "x" h
                              " EL" (qj:fmt-el el1)
                              (if (> (abs (- el1 el2)) 0.01) (strcat "->" (qj:fmt-el el2)) ""))
                      (strcat (if (/= rid "") (strcat rid " ") "") "电缆沟 " (qj:fmt w 0) "x" h
                              " EL" (qj:fmt-el el1)
                              (if (> (abs (- el1 el2)) 0.01) (strcat "->" (qj:fmt-el el2)) ""))))
-         (qj:draw-mtext lpt txt th ang "QJ_ANNO" (if (= kind "TRAY") (qj:sys-color sys) 32) 8
+         (qj:draw-mtext lpt txt th ang "QJ_ANNO" (if (= kind "TRAY") (qj:sys-color sys) 32) att
                         (list (cons "KIND" "LABEL") (cons "PARENT" hdl) (cons "RID" rid)))
        )
      ))
@@ -2835,7 +2922,7 @@
   ent
 )
 
-(defun qj:draw-node-entity (pt ntype portal sys el1 el2 extra zone / nid r kv ent lbl lpt)
+(defun qj:draw-node-entity (pt ntype portal sys el1 el2 extra zone / nid r kv gkv ent lbl lpt)
   (setq nid (qj:next-entity-id "NODE" "N-" 3)
         r   (* 1.6 *QJ-SCALE*))
   (setq kv (list (cons "KIND" "NODE")
@@ -2849,14 +2936,16 @@
                  (cons "ZONE" zone)))
   (cond
     ((= ntype "RISER")
-     (setq ent (qj:draw-circle pt r "QJ_NODE" 6 kv))
-     (qj:draw-line (list (- (car pt) r) (cadr pt)) (list (+ (car pt) r) (cadr pt)) "QJ_NODE" 6 nil)
-     (qj:draw-line (list (car pt) (- (cadr pt) r)) (list (car pt) (+ (cadr pt) r)) "QJ_NODE" 6 nil)
+     (setq ent (qj:draw-circle pt r "QJ_NODE" 6 kv)
+           gkv (list (cons "KIND" "NODE_GFX") (cons "PARENT" (qj:ent-handle ent))))
+     (qj:draw-line (list (- (car pt) r) (cadr pt)) (list (+ (car pt) r) (cadr pt)) "QJ_NODE" 6 gkv)
+     (qj:draw-line (list (car pt) (- (cadr pt) r)) (list (car pt) (+ (cadr pt) r)) "QJ_NODE" 6 gkv)
      (setq lbl (strcat "竖井:" portal " (" zone " EL" (qj:fmt-el el1) ")")))
     ((= ntype "DROP")
-     (setq ent (qj:draw-circle pt (* 0.8 r) "QJ_NODE" 30 kv))
+     (setq ent (qj:draw-circle pt (* 0.8 r) "QJ_NODE" 30 kv)
+           gkv (list (cons "KIND" "NODE_GFX") (cons "PARENT" (qj:ent-handle ent))))
      (qj:draw-line (list (- (car pt) (* 0.8 r)) (- (cadr pt) (* 0.8 r)))
-                   (list (+ (car pt) (* 0.8 r)) (+ (cadr pt) (* 0.8 r))) "QJ_NODE" 30 nil)
+                   (list (+ (car pt) (* 0.8 r)) (+ (cadr pt) (* 0.8 r))) "QJ_NODE" 30 gkv)
      (setq lbl (strcat "变标高:" (qj:fmt-el el1) "->" (qj:fmt-el el2))))
     ((= ntype "TRANS")
      (setq ent (qj:draw-circle pt (* 0.6 r) "QJ_NODE" 4 kv))
@@ -4203,10 +4292,12 @@
       )
     )
   )
-  ;; 清除旧红色热力/超载提示 -> 重建加宽双线轮廓 -> 最后置顶刷新全部扩容路由标注!
+  ;; 清除旧红色热力/超载提示 -> 重建加宽双线轮廓 -> 最后批量一次置顶刷新全部扩容路由标注!
   (qj:delete-by-kind "TRACE_GFX")
   (if (> up-t 0) (qj:rebuild-all-corridor-gfx))
+  (setq *QJ-DEFER-TOPMOST* T *QJ-TOPMOST-QUEUE* nil)
   (foreach ent up-ents (qj:refresh-ent-label ent))
+  (qj:flush-topmost)
   (princ (strcat "\n[一键扩容完成] 桥架扩容: " (itoa up-t) " 段 | 埋管升档: " (itoa up-p) " 段，双线与标注已同步更新！"))
   (list up-t up-p)
 )
@@ -4529,7 +4620,8 @@
   (princ "\n    QJPIPEQ    免弹窗极速直画埋管 (沿用上次规格立刻开画，按S改参数)")
   (princ "\n    QJ2PIPE    普通直线/多段线一键转智能埋管")
   (princ "\n    QJT2P      桥架/电缆沟引出转埋管至设备 (自动建转接点并计垂直高差)")
-  (princ "\n    QJEDIT     修改已有桥架/电缆沟/电缆井/埋管参数并联动重建")
+  (princ "\n    QJEDIT     修改桥架/电缆沟/电缆井/埋管/设备/竖井参数并联动重建")
+  (princ "\n    QJMATCH    规格格式刷 (点一根路由，将其规格/标高/系统一键刷给同类路由)")
   (princ "\n    QJREDRAW   拉伸移动中心线后一键重建全图桥架与电缆沟双线配件")
   (princ "\n    QJLAB      一键刷新全图侧旁防遮挡标注 (绝不盖住桥架/沟/管道)")
   (princ "\n  [12类设备、竖井、自动敷设与体检]")
@@ -4656,9 +4748,13 @@
       )
       (qj:rebuild-all-corridor-gfx)
       (if *QJ-TRAY-AUTOLAB*
-        (foreach ent (reverse new-ents)
-          (qj:make-route-label ent)
-          (qj:refresh-crossed-corridor-labels ent)
+        (progn
+          (setq *QJ-DEFER-TOPMOST* T *QJ-TOPMOST-QUEUE* nil)
+          (foreach ent (reverse new-ents)
+            (qj:make-route-label ent)
+            (qj:refresh-crossed-corridor-labels ent)
+          )
+          (qj:flush-topmost)
         )
       )
       (princ (strcat "\n[完成] 已转换 " (itoa cnt) " 条桥架并生成双线、弯通、三通、四通与分段侧旁标注！"))
@@ -4742,9 +4838,13 @@
       )
       (qj:rebuild-all-corridor-gfx)
       (if *QJ-TR-AUTOLAB*
-        (foreach ent (reverse new-ents)
-          (qj:make-route-label ent)
-          (qj:refresh-crossed-corridor-labels ent)
+        (progn
+          (setq *QJ-DEFER-TOPMOST* T *QJ-TOPMOST-QUEUE* nil)
+          (foreach ent (reverse new-ents)
+            (qj:make-route-label ent)
+            (qj:refresh-crossed-corridor-labels ent)
+          )
+          (qj:flush-topmost)
         )
       )
       (princ (strcat "\n[完成] 已转换 " (itoa cnt) " 条电缆沟并生成分段侧旁标注！"))
@@ -5654,9 +5754,29 @@
   (qj:make-route-label ent)
 )
 
-;; 辅助: 根据点选坐标穿透电缆/标注层，查找下方最近的桥架/电缆沟/电缆井/埋管实体
+;; 辅助: 根据点选坐标穿透电缆/标注层，查找下方最近的桥架/电缆沟/电缆井/埋管/设备/竖井实体
 (defun qj:find-route-at-pt (pt scene allow-kinds / best-e best-d it kv ctr ww wl d pts n i proj w kpair)
   (setq best-e nil best-d 1e18)
+  (if (member "EQ" allow-kinds)
+    (foreach it (qj:assoc-get "EQS" scene nil)
+      (setq kv (nth 2 it) ctr (nth 3 it)
+            ww (qj:parse-real (qj:assoc-get "W" kv (qj:fmt (nth 4 it) 0)) (nth 4 it))
+            wl (qj:parse-real (qj:assoc-get "D" kv (qj:fmt (nth 5 it) 0)) (nth 5 it))
+            d  (qj:pt-box-dist pt ctr (* 0.5 ww) (* 0.5 wl)))
+      (if (and (<= d (+ *QJ-SNAP-TOL* 250.0)) (< d best-d))
+        (setq best-d d best-e (nth 1 it))
+      )
+    )
+  )
+  (if (member "NODE" allow-kinds)
+    (foreach it (qj:assoc-get "NODES" scene nil)
+      (setq ctr (nth 3 it)
+            d   (max 0.0 (- (qj:dist2d pt ctr) (* 1.6 *QJ-SCALE*))))
+      (if (and (<= d (+ *QJ-SNAP-TOL* 250.0)) (< d best-d))
+        (setq best-d d best-e (nth 1 it))
+      )
+    )
+  )
   (if (member "WELL" allow-kinds)
     (foreach it (qj:assoc-get "WELLS" scene nil)
       (setq kv (nth 2 it) ctr (nth 3 it)
@@ -5689,23 +5809,24 @@
   best-e
 )
 
-;; 10.23 QJEDIT — 修改已有桥架/电缆沟/电缆井/埋管规格与标高并联动重建 (防误选电缆，自动穿透!)
-(defun c:QJEDIT (/ sel e kv kind new-kv ed ctr k ss n i se skv p-ent)
+;; 10.23 QJEDIT — 修改已有桥架/电缆沟/电缆井/埋管/设备/竖井规格与标高并联动重建 (防误选电缆，自动穿透!)
+(defun c:QJEDIT (/ sel e kv kind new-kv ed ctr k ss n i se skv p-ent ehdl bw bd lpt)
   (qj:begin-tx)
-  (setq sel (entsel "\n请点选要修改参数的桥架、电缆沟、电缆井或埋管: "))
+  (setq sel (entsel "\n请点选要修改参数的桥架、电缆沟、电缆井、埋管、设备或竖井: "))
   (if sel
     (progn
       (setq e (car sel) kv (qj:read-kv e) kind (qj:assoc-get "KIND" kv ""))
-      (if (member kind '("TRAY_GFX" "TRENCH_GFX" "WELL_GFX" "WELL_LABEL" "LABEL"))
+      (if (member kind '("TRAY_GFX" "TRENCH_GFX" "WELL_GFX" "WELL_LABEL" "LABEL" "EQ_GFX" "EQ_LABEL" "NODE_GFX" "NODE_LABEL"))
         (setq e (handent (qj:assoc-get "PARENT" kv "")) kv (if e (qj:read-kv e) nil) kind (qj:assoc-get "KIND" kv ""))
       )
-      ;; 若误点了压在路由上的电缆/引出线/红圈，自动按点击坐标向下穿透拾取路由本体!
-      (if (not (member kind '("TRAY" "TRENCH" "WELL" "PIPE")))
+      ;; 若误点了压在路由/设备上的电缆/引出线/红圈，自动按点击坐标向下穿透拾取本体!
+      (if (not (member kind '("TRAY" "TRENCH" "WELL" "PIPE" "EQ" "NODE")))
         (progn
-          (setq p-ent (qj:find-route-at-pt (qj:pt2d (cadr sel)) (qj:scan-scene) '("TRAY" "TRENCH" "WELL" "PIPE")))
+          (setq p-ent (qj:find-route-at-pt (qj:pt2d (cadr sel)) (qj:scan-scene) '("TRAY" "TRENCH" "WELL" "PIPE" "EQ" "NODE")))
           (if p-ent (setq e p-ent kv (qj:read-kv e) kind (qj:assoc-get "KIND" kv "")))
         )
       )
+      (setq ehdl (strcase (qj:ent-handle e)))
       (cond
         ((= kind "TRAY")
          (setq *QJ-TRAY-SYS*  (qj:assoc-get "SYS" kv "P")
@@ -5725,9 +5846,13 @@
                                 (cons "ZONE" *QJ-TRAY-ZONE*) (cons "ALIGN" (qj:assoc-get "ALIGN" kv "C"))
                                 (cons "BEND" *QJ-TRAY-BEND*)))
              (qj:write-kv e new-kv)
+             (qj:delete-by-kind "TRACE_GFX")
              (qj:rebuild-all-corridor-gfx)
+             (setq *QJ-DEFER-TOPMOST* T *QJ-TOPMOST-QUEUE* nil)
              (qj:refresh-ent-label e)
-             (princ (strcat "\n[QJEDIT] 已更新桥架 " (qj:assoc-get "ID" kv "") " 并重建双线、配件与标注。"))
+             (qj:refresh-crossed-corridor-labels e)
+             (qj:flush-topmost)
+             (princ (strcat "\n[QJEDIT] 已更新桥架 " (qj:assoc-get "ID" kv "") " 并联动重建双线、配件与交叉标注。"))
            )
          ))
         ((= kind "TRENCH")
@@ -5746,9 +5871,13 @@
                                 (cons "EL1" (qj:fmt *QJ-TR-EL1* 2)) (cons "EL2" (qj:fmt *QJ-TR-EL2* 2))
                                 (cons "ZONE" *QJ-TR-ZONE*) (cons "ALIGN" (qj:assoc-get "ALIGN" kv "C")) (cons "BEND" "M")))
              (qj:write-kv e new-kv)
+             (qj:delete-by-kind "TRACE_GFX")
              (qj:rebuild-all-corridor-gfx)
+             (setq *QJ-DEFER-TOPMOST* T *QJ-TOPMOST-QUEUE* nil)
              (qj:refresh-ent-label e)
-             (princ (strcat "\n[QJEDIT] 已更新电缆沟 " (qj:assoc-get "ID" kv "") " 并重建双线、配件与标注。"))
+             (qj:refresh-crossed-corridor-labels e)
+             (qj:flush-topmost)
+             (princ (strcat "\n[QJEDIT] 已更新电缆沟 " (qj:assoc-get "ID" kv "") " 并联动重建双线、配件与交叉标注。"))
            )
          ))
         ((= kind "WELL")
@@ -5763,20 +5892,18 @@
                ctr (qj:ent-center e))
          (if (and ctr (qj:dlg-well))
            (progn
-             ;; 原地按新尺寸重绘该电缆井及关联内框/标签
-             (foreach k '("WELL_GFX" "WELL_LABEL")
-               (setq ss (qj:ssget-curtab (list (list -3 (list *QJ-APP*)))))
-               (if ss
-                 (progn
-                   (setq n (sslength ss) i 0)
-                   (while (< i n)
-                     (setq se (ssname ss i) skv (qj:read-kv se))
-                     (if (and (= (qj:assoc-get "KIND" skv "") k)
-                              (= (qj:assoc-get "PARENT" skv "") (qj:ent-handle e)))
-                       (entdel se)
-                     )
-                     (setq i (1+ i))
+             ;; 原地按新尺寸重绘该电缆井及关联内框/标签 (忽略句柄大小写!)
+             (setq ss (qj:ssget-curtab (list (list -3 (list *QJ-APP*)))))
+             (if ss
+               (progn
+                 (setq n (sslength ss) i 0)
+                 (while (< i n)
+                   (setq se (ssname ss i) skv (qj:read-kv se))
+                   (if (and (member (qj:assoc-get "KIND" skv "") '("WELL_GFX" "WELL_LABEL"))
+                            (= (strcase (qj:assoc-get "PARENT" skv "")) ehdl))
+                     (entdel se)
                    )
+                   (setq i (1+ i))
                  )
                )
              )
@@ -5805,13 +5932,164 @@
                                 (cons "LAY" *QJ-PIPE-LAY*) (cons "EL1" (qj:fmt *QJ-PIPE-EL1* 2))
                                 (cons "EL2" (qj:fmt *QJ-PIPE-EL2* 2)) (cons "ZONE" *QJ-PIPE-ZONE*)))
              (qj:write-kv e new-kv)
+             (qj:delete-by-kind "TRACE_GFX")
              (setq ed (entget e))
              (entmod (subst (cons 8 (qj:lay-pipe-layer *QJ-PIPE-LAY*)) (assoc 8 ed) ed))
              (qj:refresh-ent-label e)
              (princ (strcat "\n[QJEDIT] 已更新埋管 " (qj:assoc-get "ID" kv "") " 属性、图层与标注。"))
            )
          ))
-        (T (princ "\n[提示] 选中的图元不是 QJ 桥架、电缆沟、电缆井或埋管。"))
+        ((= kind "EQ")
+         (setq *QJ-EQ-TYPE*  (qj:assoc-get "EQTYPE" kv "AP")
+               *QJ-EQ-TAG*   (qj:assoc-get "TAG" kv "AP-01")
+               *QJ-EQ-NAME*  (qj:assoc-get "NAME" kv "动力配电箱")
+               *QJ-EQ-EL*    (qj:parse-real (qj:assoc-get "EL" kv "1.50") 1.50)
+               *QJ-EQ-ENTRY* (qj:assoc-get "ENTRY" kv "BOT")
+               *QJ-EQ-RES*   (qj:parse-real (qj:assoc-get "RESERVE" kv "1.50") 1.50)
+               *QJ-EQ-ZONE*  (qj:assoc-get "ZONE" kv "1F")
+               bw (qj:parse-real (qj:assoc-get "W" kv "500") 500.0)
+               bd (qj:parse-real (qj:assoc-get "D" kv "400") 400.0)
+               ctr (qj:ent-center e)
+               ed  (entget e))
+         (if (and ctr (qj:dlg-eq T))
+           (progn
+             (setq ss (qj:ssget-curtab (list (list -3 (list *QJ-APP*)))))
+             (if ss
+               (progn
+                 (setq n (sslength ss) i 0)
+                 (while (< i n)
+                   (setq se (ssname ss i) skv (qj:read-kv se))
+                   (if (and (member (qj:assoc-get "KIND" skv "") '("EQ_GFX" "EQ_LABEL"))
+                            (= (strcase (qj:assoc-get "PARENT" skv "")) ehdl))
+                     (entdel se)
+                   )
+                   (setq i (1+ i))
+                 )
+               )
+             )
+             (if (= (cdr (assoc 0 ed)) "INSERT")
+               (progn
+                 (setq new-kv (list (cons "KIND" "EQ") (cons "TAG" *QJ-EQ-TAG*) (cons "NAME" *QJ-EQ-NAME*)
+                                    (cons "EQTYPE" *QJ-EQ-TYPE*) (cons "EL" (qj:fmt *QJ-EQ-EL* 2))
+                                    (cons "ENTRY" *QJ-EQ-ENTRY*) (cons "RESERVE" (qj:fmt *QJ-EQ-RES* 2))
+                                    (cons "W" (qj:fmt bw 0)) (cons "D" (qj:fmt bd 0))
+                                    (cons "ZONE" *QJ-EQ-ZONE*)))
+                 (qj:write-kv e new-kv)
+                 (setq lpt (list (car ctr) (+ (cadr ctr) (* 0.5 bd) (* *QJ-LAB-OFF* *QJ-TXT-H*))))
+                 (qj:draw-mtext lpt (strcat "[" *QJ-EQ-TAG* "]") (* 0.9 *QJ-TXT-H*) 0.0 "QJ_ANNO" 2 8
+                                (list (cons "KIND" "EQ_LABEL") (cons "PARENT" (qj:ent-handle e))))
+               )
+               (progn
+                 (entdel e)
+                 (qj:draw-eq-entity ctr *QJ-EQ-TYPE* *QJ-EQ-TAG* *QJ-EQ-NAME*
+                                    *QJ-EQ-EL* *QJ-EQ-ENTRY* *QJ-EQ-RES* *QJ-EQ-ZONE*)
+               )
+             )
+             (princ (strcat "\n[QJEDIT] 已更新设备 [" *QJ-EQ-TAG* "] (EL" (qj:fmt-el *QJ-EQ-EL*) ", 预留 " (qj:fmt *QJ-EQ-RES* 2) "m)。"))
+           )
+         ))
+        ((= kind "NODE")
+         (setq *QJ-NODE-TYPE*   (qj:assoc-get "NTYPE" kv "RISER")
+               *QJ-NODE-PORTAL* (qj:assoc-get "PORTAL" kv "S1")
+               *QJ-NODE-SYS*    (qj:assoc-get "SYS" kv "ALL")
+               *QJ-NODE-EL1*    (qj:parse-real (qj:assoc-get "EL" kv "3.60") 3.60)
+               *QJ-NODE-EL2*    (qj:parse-real (qj:assoc-get "EL2" kv "3.60") 3.60)
+               *QJ-NODE-EXTRA*  (qj:parse-real (qj:assoc-get "EXTRA" kv "0.00") 0.0)
+               *QJ-NODE-ZONE*   (qj:assoc-get "ZONE" kv "1F")
+               ctr (qj:ent-center e))
+         (if (and ctr (qj:dlg-node))
+           (progn
+             (setq ss (qj:ssget-curtab (list (list -3 (list *QJ-APP*)))))
+             (if ss
+               (progn
+                 (setq n (sslength ss) i 0)
+                 (while (< i n)
+                   (setq se (ssname ss i) skv (qj:read-kv se))
+                   (if (and (member (qj:assoc-get "KIND" skv "") '("NODE_GFX" "NODE_LABEL"))
+                            (= (strcase (qj:assoc-get "PARENT" skv "")) ehdl))
+                     (entdel se)
+                   )
+                   (setq i (1+ i))
+                 )
+               )
+             )
+             (entdel e)
+             (qj:draw-node-entity ctr *QJ-NODE-TYPE* *QJ-NODE-PORTAL* *QJ-NODE-SYS*
+                                  *QJ-NODE-EL1* *QJ-NODE-EL2* *QJ-NODE-EXTRA* *QJ-NODE-ZONE*)
+             (princ (strcat "\n[QJEDIT] 已更新节点 [" *QJ-NODE-TYPE* " " *QJ-NODE-PORTAL* "] (EL"
+                            (qj:fmt-el *QJ-NODE-EL1*) "->EL" (qj:fmt-el *QJ-NODE-EL2*) ")。"))
+           )
+         ))
+        (T (princ "\n[提示] 选中的图元不是 QJ 桥架、电缆沟、电缆井、埋管、设备或竖井。"))
+      )
+    )
+  )
+  (qj:end-tx)
+  (princ)
+)
+
+;; 10.23b QJMATCH — 路由规格格式刷 (点一根桥架/电缆沟/埋管，连续一键刷给同类路由并保留各自编号!)
+(defun c:QJMATCH (/ sel se skv skind p-ent tsel te tkv tkind new-kv tid ed cnt scene)
+  (qj:begin-tx)
+  (qj:init-env)
+  (setq scene (qj:scan-scene)
+        sel   (entsel "\n[QJMATCH] 请点选作为源格式的桥架、电缆沟或埋管: "))
+  (if sel
+    (progn
+      (setq se (car sel) skv (qj:read-kv se) skind (qj:assoc-get "KIND" skv ""))
+      (if (member skind '("TRAY_GFX" "TRENCH_GFX" "LABEL"))
+        (setq se (handent (qj:assoc-get "PARENT" skv "")) skv (if se (qj:read-kv se) nil) skind (qj:assoc-get "KIND" skv ""))
+      )
+      (if (not (member skind '("TRAY" "TRENCH" "PIPE")))
+        (progn
+          (setq p-ent (qj:find-route-at-pt (qj:pt2d (cadr sel)) scene '("TRAY" "TRENCH" "PIPE")))
+          (if p-ent (setq se p-ent skv (qj:read-kv se) skind (qj:assoc-get "KIND" skv "")))
+        )
+      )
+      (if (not (member skind '("TRAY" "TRENCH" "PIPE")))
+        (princ "\n[提示] 源对象不是 QJ 桥架、电缆沟或埋管。")
+        (progn
+          (princ (strcat "\n[QJMATCH] 已提取源格式 [" skind " " (qj:assoc-get "ID" skv "") "]："
+                         (cond ((= skind "TRAY")   (strcat (qj:assoc-get "SYS" skv "P") "-" (qj:assoc-get "TTYPE" skv "CT") "-" (qj:assoc-get "W" skv "300") "x" (qj:assoc-get "H" skv "150") " EL" (qj:assoc-get "EL1" skv "3.60")))
+                               ((= skind "TRENCH") (strcat (qj:assoc-get "W" skv "600") "x" (qj:assoc-get "H" skv "800") " EL" (qj:assoc-get "EL1" skv "-0.80")))
+                               (T                  (strcat (qj:assoc-get "CNT" skv "1") "x" (qj:assoc-get "MAT" skv "SC") "DN" (qj:assoc-get "DN" skv "50") "-" (qj:assoc-get "LAY" skv "FC") " EL" (qj:assoc-get "EL1" skv "-0.10"))))))
+          (setq cnt 0)
+          (while (setq tsel (entsel (strcat "\n请连续点选要应用格式的同类" (if (= skind "TRAY") "桥架" (if (= skind "TRENCH") "电缆沟" "埋管")) " <回车结束>: ")))
+            (setq te (car tsel) tkv (qj:read-kv te) tkind (qj:assoc-get "KIND" tkv ""))
+            (if (member tkind '("TRAY_GFX" "TRENCH_GFX" "LABEL"))
+              (setq te (handent (qj:assoc-get "PARENT" tkv "")) tkv (if te (qj:read-kv te) nil) tkind (qj:assoc-get "KIND" tkv ""))
+            )
+            (if (/= tkind skind)
+              (progn
+                (setq p-ent (qj:find-route-at-pt (qj:pt2d (cadr tsel)) (qj:scan-scene) (list skind)))
+                (if p-ent (setq te p-ent tkv (qj:read-kv te) tkind (qj:assoc-get "KIND" tkv "")))
+              )
+            )
+            (if (and te (= tkind skind) (/= (strcase (qj:ent-handle te)) (strcase (qj:ent-handle se))))
+              (progn
+                (setq tid    (qj:assoc-get "ID" tkv "")
+                      new-kv (qj:assoc-set "ID" tid skv))
+                (qj:write-kv te new-kv)
+                (if (= skind "PIPE")
+                  (progn
+                    (setq ed (entget te))
+                    (entmod (subst (cons 8 (qj:lay-pipe-layer (qj:assoc-get "LAY" new-kv "FC"))) (assoc 8 ed) ed))
+                  )
+                )
+                (qj:delete-by-kind "TRACE_GFX")
+                (if (member skind '("TRAY" "TRENCH")) (qj:rebuild-all-corridor-gfx))
+                (setq *QJ-DEFER-TOPMOST* T *QJ-TOPMOST-QUEUE* nil)
+                (qj:refresh-ent-label te)
+                (if (member skind '("TRAY" "TRENCH")) (qj:refresh-crossed-corridor-labels te))
+                (qj:flush-topmost)
+                (setq cnt (1+ cnt))
+                (princ (strcat "\n  已刷格式至: " tid))
+              )
+              (princ "\n  [跳过] 请选择同类型的其他路由对象。")
+            )
+          )
+          (princ (strcat "\n[QJMATCH 完成] 共为 " (itoa cnt) " 段路由应用了新规格与标高！"))
+        )
       )
     )
   )
@@ -5829,18 +6107,20 @@
   (princ)
 )
 
-;; 10.25 QJLAB — 批量重建全图侧旁防遮挡标注
+;; 10.25 QJLAB — 批量重建全图侧旁防遮挡标注 (批量末尾一次性置顶，大图极速刷新!)
 (defun c:QJLAB (/ scene it cnt lst)
   (qj:begin-tx)
   (qj:init-env)
   (qj:delete-by-kind "LABEL")
-  (setq scene (qj:scan-scene) cnt 0)
+  (setq scene (qj:scan-scene) cnt 0
+        *QJ-DEFER-TOPMOST* T *QJ-TOPMOST-QUEUE* nil)
   (foreach lst (list (qj:assoc-get "TRAYS" scene nil)
                      (qj:assoc-get "TRENCHS" scene nil)
                      (qj:assoc-get "PIPES" scene nil))
     (foreach it lst (qj:make-route-label (nth 1 it)) (setq cnt (1+ cnt)))
   )
-  (princ (strcat "\n[QJLAB] 已生成 " (itoa cnt) " 处侧旁防遮挡标注 (偏移=" (qj:fmt *QJ-LAB-OFF* 2) "x字高)。"))
+  (qj:flush-topmost)
+  (princ (strcat "\n[QJLAB] 已生成 " (itoa cnt) " 处防碰撞侧旁标注 (偏移=" (qj:fmt *QJ-LAB-OFF* 2) "x字高)。"))
   (qj:end-tx)
   (princ)
 )
@@ -6069,7 +6349,7 @@
     ((= opt "Label") (setq cnt (+ (qj:delete-by-kind "LABEL") (qj:delete-by-kind "EQ_LABEL") (qj:delete-by-kind "WELL_LABEL") (qj:delete-by-kind "NODE_LABEL"))))
     ((= opt "Table") (setq cnt (qj:delete-by-kind "TABLE_GFX")))
     ((= opt "All")
-     (foreach k '("TRACE_GFX" "CABLE" "VDROP" "LABEL" "EQ_LABEL" "WELL_LABEL" "NODE_LABEL" "TABLE_GFX"
+     (foreach k '("TRACE_GFX" "CABLE" "VDROP" "LABEL" "EQ_LABEL" "WELL_LABEL" "NODE_LABEL" "NODE_GFX" "TABLE_GFX"
                   "TRAY_GFX" "TRENCH_GFX" "TRAY" "TRENCH" "WELL" "WELL_GFX" "PIPE" "EQ" "EQ_GFX" "NODE")
        (setq cnt (+ cnt (qj:delete-by-kind k)))
      ))
@@ -6297,7 +6577,8 @@
   (setq can-start (not (null (member (type startapp) '(SUBR EXRXSUBR))))
         launched  nil)
   (if (and can-start (findfile *QJ-PANEL-APP*))
-    (setq launched (or (startapp *QJ-PANEL-APP*)
+    (setq launched (or (startapp "/usr/bin/open" *QJ-PANEL-APP*)
+                       (startapp *QJ-PANEL-APP*)
                        (startapp (strcat *QJ-PANEL-APP* "/Contents/MacOS/QJRoutePanel"))))
   )
   (if launched
@@ -6372,10 +6653,12 @@
             )
           )
           (close fp)
-          ;; 清除旧超载红标 -> 重建双线轮廓 -> 最后置顶刷新全部扩容路由标注!
+          ;; 清除旧超载红标 -> 重建双线轮廓 -> 最后批量一次置顶刷新全部扩容路由标注!
           (qj:delete-by-kind "TRACE_GFX")
           (if (> up-t 0) (qj:rebuild-all-corridor-gfx))
+          (setq *QJ-DEFER-TOPMOST* T *QJ-TOPMOST-QUEUE* nil)
           (foreach ent up-ents (qj:refresh-ent-label ent))
+          (qj:flush-topmost)
 
           ;; 第 2 遍: 重新建图并按同步指令批量敷设/更新电缆
           (setq scene (qj:scan-scene)
@@ -6420,11 +6703,11 @@
   (princ)
 )
 
-;; 10.36 QJINFO — 分层穿透式点查工具 (自动穿透重叠电缆，分层显示设备/路由/经过电缆，支持过滤 + 45°外移气泡!)
+;; 10.36 QJINFO — 分层穿透式点查工具 (自动穿透重叠电缆，分层显示设备/路由/经过电缆，支持直接点选裸电缆与过滤 + 45°外移气泡!)
 (defun c:QJINFO (/ scene fills pfills cables mode pick-r pt p
                    hit-eqs hit-wells hit-nodes hit-routes hit-cabs
-                   hit-rids hit-tags it kv ctr w h pts n i proj d el1 el2 rid f pf
-                   ckv cids rlist c-hit b-lines anchor lead-pt kpair)
+                   hit-rids hit-tags hit-geom-cids it kv ctr w h pts n i proj d el1 el2 rid f pf
+                   ckv cids rlist c-hit b-lines anchor lead-pt kpair c-it cpts cn ci cproj)
   (qj:begin-tx)
   (qj:init-env)
   (setq scene  (qj:scan-scene)
@@ -6500,12 +6783,25 @@
          )
        )
 
-       ;; 第 3 层: 关联经过此处路由或接在此处设备的全部电缆 (不抢占主对象!)
+       ;; 第 3 层: 关联经过此处路由/接在此处设备的电缆，同时直接几何检测裸电缆/引出段线段!
+       (setq hit-geom-cids nil)
+       (foreach c-it (qj:assoc-get "CABLES" scene nil)
+         (setq cpts (qj:get-ent-pts (nth 1 c-it)) cn (length cpts) ci 0 d 1e18)
+         (while (< ci (1- cn))
+           (setq cproj (qj:pt-seg-proj pt (nth ci cpts) (nth (1+ ci) cpts)))
+           (if (< (nth 0 cproj) d) (setq d (nth 0 cproj)))
+           (setq ci (1+ ci))
+         )
+         (if (<= d pick-r)
+           (setq hit-geom-cids (cons (strcase (qj:assoc-get "CID" (nth 2 c-it) "")) hit-geom-cids))
+         )
+       )
        (setq cids nil)
        (foreach ckv cables
          (setq c-hit nil
                rlist (mapcar 'strcase (qj:split (qj:assoc-get "RIDS" ckv "") ",")))
-         (if (or (member (strcase (qj:assoc-get "FROM" ckv "")) hit-tags)
+         (if (or (member (strcase (qj:assoc-get "CID" ckv "")) hit-geom-cids)
+                 (member (strcase (qj:assoc-get "FROM" ckv "")) hit-tags)
                  (member (strcase (qj:assoc-get "TO" ckv "")) hit-tags))
            (setq c-hit T)
          )
@@ -6634,10 +6930,11 @@
   (princ)
 )
 
-;; 10.36b QJSPLIT — 在交叉点或指定点一键将桥架/电缆沟物理打断为两段独立编号 (便于各自设不同宽/高与独立算填充率!)
+;; 10.36b QJSPLIT — 在交叉点或指定点一键将桥架/电缆沟物理打断为两段独立编号 (自动同步关联电缆 RIDS 与两段填充率!)
 (defun c:QJSPLIT (/ sel e kv kind p-ent pts pn pick-p best-i best-t best-pt best-d i p1 p2 proj
                     ss n j oe okv okind ohdl opts opn k op1 op2 ep intr snap-pt snap-d
-                    tot acc el1 el2 el-mid pts1 pts2 id1 id2 kv1 kv2 lyr e1 e2)
+                    tot acc el1 el2 el-mid pts1 pts2 id1 id2 kv1 kv2 lyr e1 e2
+                    sc2 gr2 mcabs aff ckv rlist re-ok cid ftag ttag csys cspec ccnt cod clk)
   (qj:begin-tx)
   (qj:init-env)
   (setq sel (entsel "\n请点选要打断分段的桥架或电缆沟: "))
@@ -6763,12 +7060,43 @@
                   (entdel e)
                   (setq e1 (qj:draw-lwpoly pts1 nil 0.0 lyr nil kv1)
                         e2 (qj:draw-lwpoly pts2 nil 0.0 lyr nil kv2))
+                  (qj:delete-by-kind "TRACE_GFX")
                   (qj:rebuild-all-corridor-gfx)
+                  (setq *QJ-DEFER-TOPMOST* T *QJ-TOPMOST-QUEUE* nil)
                   (if e1 (qj:make-route-label e1))
                   (if e2 (qj:make-route-label e2))
+                  (qj:flush-topmost)
+                  ;; 自动同步经过原桥架 id1 的已有电缆，使拆分后的 id1 与 id2 立即获得精确 RIDS 与填充率!
+                  (setq sc2 (qj:scan-scene)
+                        mcabs (qj:collect-master-cables sc2)
+                        aff nil re-ok 0)
+                  (foreach ckv mcabs
+                    (setq rlist (mapcar 'strcase (qj:split (qj:assoc-get "RIDS" ckv "") ",")))
+                    (if (member (strcase id1) rlist)
+                      (setq aff (cons ckv aff))
+                    )
+                  )
+                  (if aff
+                    (progn
+                      (setq gr2 (qj:build-graph sc2))
+                      (foreach ckv (reverse aff)
+                        (setq cid   (qj:assoc-get "CID" ckv "")
+                              ftag  (qj:assoc-get "FROM" ckv "")
+                              ttag  (qj:assoc-get "TO" ckv "")
+                              csys  (qj:assoc-get "SYS" ckv "P")
+                              cspec (qj:assoc-get "SPEC" ckv "ZC-YJV-0.6/1kV-4x25")
+                              ccnt  (max 1 (qj:parse-int (qj:assoc-get "CNT" ckv "1") 1))
+                              cod   (qj:parse-real (qj:assoc-get "OD" ckv "20") 20.0)
+                              clk   (= (qj:assoc-get "LOCKED" ckv "0") "1"))
+                        (if (qj:route-and-draw-cable gr2 cid ftag ttag csys cspec ccnt cod nil nil clk)
+                          (setq re-ok (1+ re-ok))
+                        )
+                      )
+                    )
+                  )
                   (princ (strcat "\n[QJSPLIT 完成] 已打断为独立两段: " id1 " (" (qj:fmt (* 0.001 (qj:poly-total-len pts1)) 2)
-                                 "m) + " id2 " (" (qj:fmt (* 0.001 (qj:poly-total-len pts2)) 2)
-                                 "m)，可用 QJEDIT 分别修改规格并独立计算填充率！"))
+                                 "m) + " id2 " (" (qj:fmt (* 0.001 (qj:poly-total-len pts2)) 2) "m)"
+                                 (if (> re-ok 0) (strcat "，并已自动同步 " (itoa re-ok) " 回路电缆分段路由与填充率！") "，可用 QJEDIT 分别修改规格！")))
                 )
               )
             )
@@ -6785,8 +7113,10 @@
 (defun c:QJ (/ can-start launched)
   (setq can-start (not (null (member (type startapp) '(SUBR EXRXSUBR))))
         launched  nil)
+  ;; 优先通过 /usr/bin/open 走 macOS LaunchServices 独立启动，彻底避免 TCC 责任链归属 AutoCAD!
   (if (and can-start (findfile *QJ-TOOLBAR-APP*))
-    (setq launched (or (startapp *QJ-TOOLBAR-APP*)
+    (setq launched (or (startapp "/usr/bin/open" *QJ-TOOLBAR-APP*)
+                       (startapp *QJ-TOOLBAR-APP*)
                        (startapp (strcat *QJ-TOOLBAR-APP* "/Contents/MacOS/QJToolbar"))))
   )
   (if launched

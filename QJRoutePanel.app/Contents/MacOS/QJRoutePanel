@@ -18,8 +18,20 @@ if [ -z "$PY" ]; then
   exit 1
 fi
 
-# 若 18765 端口已有工作台在运行，则直接触发热重载并切到前台页面
-if curl -sf -X POST http://127.0.0.1:18765/api/reload -H 'Content-Type: application/json' -d '{}' >/dev/null 2>&1; then
+# 优先探测已记录的真实运行端口，避免端口被占时多开重复服务进程
+PORT="18765"
+if [ -f /tmp/qj_route_panel.port ]; then
+  SAVED_PORT="$(tr -dc '0-9' < /tmp/qj_route_panel.port)"
+  if [ -n "$SAVED_PORT" ]; then
+    PORT="$SAVED_PORT"
+  fi
+fi
+
+if curl -sf -X POST "http://127.0.0.1:${PORT}/api/reload" -H 'Content-Type: application/json' -d '{}' >/dev/null 2>&1; then
+  open "http://127.0.0.1:${PORT}/"
+  exit 0
+fi
+if [ "$PORT" != "18765" ] && curl -sf -X POST "http://127.0.0.1:18765/api/reload" -H 'Content-Type: application/json' -d '{}' >/dev/null 2>&1; then
   open "http://127.0.0.1:18765/"
   exit 0
 fi

@@ -32,6 +32,7 @@ from qj_xlsx import export_excel_report
 
 LATEST_PTR = "/tmp/qj_route_latest.txt"
 SYNC_LATEST_CSV = "/tmp/qj_route_sync_latest.csv"
+PORT_FILE = "/tmp/qj_route_panel.port"
 
 
 def make_demo_snapshot() -> dict[str, Any]:
@@ -356,6 +357,11 @@ def main() -> None:
     state = PanelState(init_snap)
     port = find_free_port(18765)
     server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(state))
+    try:
+        with open(PORT_FILE, "w", encoding="utf-8") as pf:
+            pf.write(str(port))
+    except OSError:
+        pass
     url = f"http://127.0.0.1:{port}/"
     print(f"[QJRoutePanel] macOS 伴生工作台已启动: {url}")
     if "--no-browser" not in sys.argv:
@@ -366,6 +372,11 @@ def main() -> None:
         pass
     finally:
         server.server_close()
+        try:
+            if os.path.isfile(PORT_FILE) and open(PORT_FILE, "r", encoding="utf-8").read().strip() == str(port):
+                os.remove(PORT_FILE)
+        except OSError:
+            pass
 
 
 if __name__ == "__main__":
