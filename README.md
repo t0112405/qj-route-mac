@@ -4,7 +4,7 @@
 
 ## 目录与文件说明
 
-- `QJRouteMac.lsp`：纯 AutoLISP 主程序（v1.2.4-Mac，UTF-8 无 BOM，LF；默认 `1 单位 = 1 mm`，自动探测插件根目录）
+- `QJRouteMac.lsp`：纯 AutoLISP 主程序（v1.2.5-Mac，UTF-8 无 BOM，LF；默认 `1 单位 = 1 mm`，自动探测插件根目录）
 - `QJRouteMac.dcl`：9 个全中文 UTF-8 可视化 DCL 参数面板（缺失时自动回退内置 ASCII 面板）
 - `QJToolbar.app`：原生 Swift 编译的 **macOS 常驻悬浮置顶工具条**（CAD 输入 **`QJ`** 通过 LaunchServices 独立呼出，顶部 `常用 | 更多` 双页签固定高度防出屏、物理键码 `CGKeyCode` 防中文输入法吞字、内置辅助功能引导条与 1.5s 自动检测、支持本机持久证书签名避免升级掉权限）
 - `toolbar_src/QJToolbar.swift`：`QJToolbar.app` 完整源码
@@ -12,7 +12,18 @@
 - `companion/`：零第三方依赖 Python 3 伴生引擎（`qj_panel.py` + `index.html`、`qj_engine.py`、`qj_xlsx.py`）
 - `QJRouteMac_Template.csv`：标准电缆清册 CSV 导入示例模板
 
-## 核心亮点（v1.2.4）
+## 核心亮点（v1.2.5）
+
+- **告别 CAD 无响应（20–50 倍性能跃升）+ 伴生台中文路径根治**
+  - `qj:build-graph-ex` 与双线生成引擎全面引入 **AABB 包围盒预筛**并跳过埋管圆角内部弦段冗余连接，`qj:draw-mtext` 取消单条逐次 `DRAWORDER`（30 行大表从 330 次降为 0 次），实时预览改为 $O(1)$ 句柄直删，彻底告别大图/多埋管时 AutoCAD 卡顿无响应；
+  - `qj:export-snapshot` 强制同步写出纯 ASCII 必成功镜像 `/tmp/qj_route_latest_snapshot.json`（兼容 `.dwg`/`.dxf`），伴生工作台自动解码 AutoCAD `\U+XXXX` 中文路径，顶部显示醒目**当前图纸身份徽章**（绿=真图纸含导出时间与实体计数，橙=演示数据警告）。
+- **跨层竖井层高自动递增 (`QJNODE`) + 连续放射自动连线 (`QJLINK`) + 容错框选防取消**
+  - `QJNODE` 面板新增 **`跨层递增量 (m/层)`**（如首层 `3.60m`、递增 `3.00m`）：同编号连续点选各楼层平面图自动递增标高（`3.60 → 6.60 → 9.60`）与楼层区（`1F → 2F → 3F`），并按节点类型自动置灰无关标高输入框；
+  - `QJLINK` 升级为一次建图连续敷设多回路，选起点时直接**回车沿用上次起点**实现极速放射配电，随时按 `S` 换规格；
+  - `QJEDIT`/`QJSPLIT`/`QJTRACE`/`QJREROUTE`/`QJLINK`/`QJBIND` 全面升级防点偏取消（`ERRNO=7` 自动重试 + 输入 `B` 框选），`QJMATCH` 支持直接拉框批量刷格式；`QJCLEAN`/`QJINFO`/`QJREROUTE` 全部记住上次选项作为回车默认值；
+  - `QJINFO` 按实体句柄精准归属填充率，气泡与命令行同步补齐埋管根数前缀（如 `2xSCDN50`）、穿缆根数与截面积算式明细。
+
+### v1.2.4 亮点保留
 
 - **实时实体预览（缩放/平移绝不消失）+ 埋管放井双向自动分断 + 13 类标准设备（含 `APW` 户外落地式动力箱）**
   - 全面淘汰临时 `grdraw` 矢量，绘制桥架、电缆沟、埋管与桥架转管时改用**真实临时预览图元（含桥架/电缆沟真实宽度双线轮廓）**，滚轮放大、缩小、平移视图始终清晰可见，按 `U` 回退即时缩短，结束或按 `ESC` 自动彻底清除零残留；

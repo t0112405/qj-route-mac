@@ -402,21 +402,29 @@ qj_node_dlg : dialog {
     }
     : row {
       : edit_box {
+        key = "ed_step";
+        label = "跨层递增量 (m/层):";
+        edit_width = 8;
+        edit_limit = 16;
+      }
+      : edit_box {
         key = "ed_extra";
         label = "附加盘留长度 (m):";
         edit_width = 8;
         edit_limit = 16;
       }
+    }
+    : row {
       : edit_box {
         key = "ed_zone";
-        label = "楼层/区域:";
-        edit_width = 10;
+        label = "当前楼层/区域:";
+        edit_width = 12;
         edit_limit = 20;
       }
     }
     : text {
       key = "txt_hint";
-      label = "提示: 跨层竖井需在上下层放相同配对编号(如 R-1#)；电缆井建议用 QJWELL";
+      label = "跨层竖井: 同编号连续放各层，第2个自动标高+递增量、楼层+1！";
     }
   }
   ok_cancel;

@@ -173,6 +173,34 @@
       gap: 10px;
     }
     .toast.show { display: flex; }
+    .dwg-banner {
+      margin-block-end: 14px;
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      border: 1px solid var(--border);
+    }
+    .dwg-banner.live {
+      background: var(--ok-bg);
+      color: var(--ok);
+      border-color: color-mix(in srgb, var(--ok) 35%, transparent);
+    }
+    .dwg-banner.demo {
+      background: var(--warn-bg);
+      color: var(--warn);
+      border-color: color-mix(in srgb, var(--warn) 45%, transparent);
+    }
+    .dwg-banner .meta {
+      font-weight: 500;
+      font-size: 12px;
+      opacity: 0.9;
+    }
 
     /* Accessible single-row scrollable tablist */
     .tablist {
@@ -383,6 +411,10 @@
   <input type="file" id="file-csv" class="hidden-input" accept=".csv,.txt">
 
   <main class="container">
+    <div id="dwg-banner" class="dwg-banner live" role="status">
+      <span id="dwg-banner-text">正在确认当前图纸来源...</span>
+      <span id="dwg-banner-meta" class="meta"></span>
+    </div>
     <div id="toast" class="toast" role="status" aria-live="polite">
       <span id="toast-msg"></span>
       <button type="button" class="sm" id="toast-close">关闭</button>
@@ -637,7 +669,20 @@
     function render(st) {
       STATE = st;
       const k = st.kpi;
-      $('#snap-label').textContent = `${st.dwg_base}  ·  ${st.snapshot_path}`;
+      const dwgDisplay = st.dwg_file || st.dwg_base || '未命名图纸';
+      $('#snap-label').textContent = st.is_demo
+        ? '内置演示工程（尚未加载您的 CAD 图纸）'
+        : `${dwgDisplay}  ·  ${st.dwg_dir || st.snapshot_path}`;
+      const bnr = $('#dwg-banner');
+      if (st.is_demo) {
+        bnr.className = 'dwg-banner demo';
+        $('#dwg-banner-text').textContent = '⚠️ 当前显示的是内置演示数据（非您的图纸）！请在 AutoCAD 中运行 QJPANEL 导出并点击右上角「重新加载 CAD 快照」。';
+        $('#dwg-banner-meta').textContent = '演示项目: QJ_Demo_Project';
+      } else {
+        bnr.className = 'dwg-banner live';
+        $('#dwg-banner-text').textContent = `✅ 已同步当前 CAD 图纸：${dwgDisplay}（桥架 ${k.tray_count} | 沟 ${k.trench_count} | 井 ${k.well_count} | 管 ${k.pipe_count} | 设备 ${k.eq_count} | 电缆 ${k.cable_count}）`;
+        $('#dwg-banner-meta').textContent = (st.exported_at ? `导出时间 ${st.exported_at}  ·  ` : '') + (st.dwg_dir || st.snapshot_path);
+      }
       $('#k-cables').textContent = k.cable_count;
       $('#k-eqs').textContent = `已识别设备 ${k.eq_count} 台`;
       $('#k-len').textContent = `${Number(k.total_cable_m).toFixed(1)} m`;

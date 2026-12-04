@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -31,8 +32,38 @@ from qj_engine import QJProjectEngine, parse_spec_metrics
 from qj_xlsx import export_excel_report
 
 LATEST_PTR = "/tmp/qj_route_latest.txt"
+LATEST_SNAPSHOT_TMP = "/tmp/qj_route_latest_snapshot.json"
 SYNC_LATEST_CSV = "/tmp/qj_route_sync_latest.csv"
 PORT_FILE = "/tmp/qj_route_panel.port"
+
+
+def decode_acad_unicode(s: str | None) -> str:
+    """Decode AutoCAD for Mac \\U+XXXX path/string escapes back to real UTF-8 characters."""
+    if not s:
+        return ""
+    return re.sub(r"\\U\+([0-9A-Fa-f]{4})", lambda m: chr(int(m.group(1), 16)), str(s))
+
+
+def resolve_latest_snapshot_path() -> str | None:
+    """Find the most recent valid CAD snapshot file, decoding AutoCAD \\U+XXXX paths & checking /tmp mirror."""
+    cands: list[str] = []
+    if os.path.isfile(LATEST_PTR):
+        try:
+            raw = open(LATEST_PTR, "r", encoding="utf-8").read().strip()
+            if raw:
+                cands.append(raw)
+                dec = decode_acad_unicode(raw)
+                if dec != raw:
+                    cands.append(dec)
+        except Exception:
+            pass
+    cands.append(LATEST_SNAPSHOT_TMP)
+    # Pick existing files, preferring the newest mtime if both DWG dir copy and /tmp mirror exist
+    valid = [p for p in dict.fromkeys(cands) if p and os.path.isfile(p)]
+    if not valid:
+        return None
+    valid.sort(key=lambda p: os.path.getmtime(p), reverse=True)
+    return valid[0]
 
 
 def make_demo_snapshot() -> dict[str, Any]:
@@ -90,17 +121,15 @@ class PanelState:
         self.engine = QJProjectEngine(make_demo_snapshot())
         if initial_path and os.path.isfile(initial_path):
             self.load_file(initial_path)
-        elif os.path.isfile(LATEST_PTR):
-            try:
-                p = open(LATEST_PTR, "r", encoding="utf-8").read().strip()
-                if p and os.path.isfile(p):
-                    self.load_file(p)
-                else:
-                    self._init_demo()
-            except Exception:
-                self._init_demo()
         else:
-            self._init_demo()
+            latest = resolve_latest_snapshot_path()
+            if latest:
+                try:
+                    self.load_file(latest)
+                except Exception:
+                    self._init_demo()
+            else:
+                self._init_demo()
 
     def _init_demo(self) -> None:
         self.is_demo = True
@@ -111,11 +140,19 @@ class PanelState:
     def load_file(self, path: str) -> None:
         with open(path, "r", encoding="utf-8-sig") as f:
             snap = json.load(f)
+        if isinstance(snap, dict):
+            for k in ("dwg_dir", "dwg_base", "dwg_file"):
+                if k in snap and isinstance(snap[k], str):
+                    snap[k] = decode_acad_unicode(snap[k])
         self.engine = QJProjectEngine(snap)
         self.snapshot_path = os.path.abspath(path)
         self.is_demo = False
 
     def load_json_dict(self, snap: dict[str, Any], label: str = "uploaded.json") -> None:
+        if isinstance(snap, dict):
+            for k in ("dwg_dir", "dwg_base", "dwg_file"):
+                if k in snap and isinstance(snap[k], str):
+                    snap[k] = decode_acad_unicode(snap[k])
         self.engine = QJProjectEngine(snap)
         self.snapshot_path = label
         self.is_demo = False
@@ -123,6 +160,9 @@ class PanelState:
     def payload(self) -> dict[str, Any]:
         rep = self.engine.analyze()
         rep["snapshot_path"] = self.snapshot_path or "(内置演示工程 — 运行 QJPANEL 自动加载当前 DWG)"
+        rep["dwg_dir"] = decode_acad_unicode(self.engine.data.get("dwg_dir") or "")
+        rep["dwg_file"] = decode_acad_unicode(self.engine.data.get("dwg_file") or self.engine.data.get("dwg_base") or "QJRouteMac")
+        rep["exported_at"] = self.engine.data.get("exported_at") or ""
         rep["is_demo"] = self.is_demo
         rep["last_xlsx_path"] = self.last_xlsx_path
         rep["last_sync_path"] = self.last_sync_path
@@ -130,14 +170,15 @@ class PanelState:
 
 
 def _out_dir_and_base(state: PanelState) -> tuple[str, str]:
-    b = state.engine.data.get("dwg_base") or "QJRouteMac"
+    b = decode_acad_unicode(state.engine.data.get("dwg_base") or "QJRouteMac")
     d = ""
-    if state.snapshot_path and os.path.isdir(os.path.dirname(state.snapshot_path)):
-        d = os.path.dirname(state.snapshot_path)
-    if not d:
-        cand = state.engine.data.get("dwg_dir") or ""
-        if cand and os.path.isdir(cand):
-            d = cand
+    cand = decode_acad_unicode(state.engine.data.get("dwg_dir") or "")
+    if cand and os.path.isdir(cand):
+        d = cand
+    if not d and state.snapshot_path and os.path.isdir(os.path.dirname(state.snapshot_path)):
+        sn_dir = os.path.dirname(state.snapshot_path)
+        if sn_dir != "/tmp":
+            d = sn_dir
     if not d:
         d = os.path.expanduser("~/Desktop")
         if not os.path.isdir(d):
@@ -209,16 +250,13 @@ def make_handler(state: PanelState):
 
             with state.lock:
                 if self.path == "/api/reload":
-                    target = None
-                    if os.path.isfile(LATEST_PTR):
-                        p = open(LATEST_PTR, "r", encoding="utf-8").read().strip()
-                        if p and os.path.isfile(p):
-                            target = p
+                    target = resolve_latest_snapshot_path()
                     if not target and state.snapshot_path and os.path.isfile(state.snapshot_path):
                         target = state.snapshot_path
                     if target:
                         state.load_file(target)
-                        self._send_json({"ok": True, "message": f"已重新加载最新 CAD 快照: {os.path.basename(target)}", "state": state.payload()})
+                        pl = state.payload()
+                        self._send_json({"ok": True, "message": f"已加载当前 CAD 图纸快照: {pl.get('dwg_file', os.path.basename(target))}", "state": pl})
                     else:
                         self._send_json({"ok": False, "message": "未找到 CAD 导出的快照文件，请先在 AutoCAD 中运行 QJPANEL 或 QJEXPORT。", "state": state.payload()})
                     return
