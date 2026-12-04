@@ -1,0 +1,820 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>QJRouteMac — macOS 电气桥架与电缆敷设工作台</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f4f6f9;
+      --surface: #ffffff;
+      --surface-2: #f8fafc;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --accent: #1d4ed8;
+      --accent-soft: #dbeafe;
+      --ok: #15803d;
+      --ok-bg: #dcfce7;
+      --warn: #b45309;
+      --warn-bg: #fef3c7;
+      --err: #b91c1c;
+      --err-bg: #fee2e2;
+      --shadow: 0 1px 3px rgb(15 23 42 / 0.08);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0b1120;
+        --surface: #111827;
+        --surface-2: #1e293b;
+        --border: #334155;
+        --text: #f1f5f9;
+        --muted: #94a3b8;
+        --accent: #60a5fa;
+        --accent-soft: #1e3a5f;
+        --ok: #4ade80;
+        --ok-bg: #052e16;
+        --warn: #fbbf24;
+        --warn-bg: #451a03;
+        --err: #f87171;
+        --err-bg: #450a0a;
+        --shadow: 0 2px 6px rgb(0 0 0 / 0.4);
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      font-size: 14px;
+    }
+    .topbar {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 20;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 20px;
+      background: var(--surface);
+      border-block-end: 1px solid var(--border);
+      box-shadow: var(--shadow);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .brand-badge {
+      display: inline-grid;
+      place-items: center;
+      inline-size: 34px;
+      block-size: 34px;
+      border-radius: 9px;
+      background: linear-gradient(135deg, #1d4ed8, #0284c7);
+      color: #fff;
+      font-weight: 800;
+      font-size: 14px;
+      letter-spacing: 0.5px;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+    }
+    .brand .sub {
+      font-size: 12px;
+      color: var(--muted);
+      max-inline-size: 520px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    button, .btn {
+      font: inherit;
+      font-weight: 600;
+      font-size: 13px;
+      padding: 7px 13px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    button:hover { background: var(--surface-2); border-color: var(--accent); }
+    button.primary {
+      background: var(--accent);
+      color: #fff;
+      border-color: transparent;
+    }
+    button.primary:hover { filter: brightness(1.08); }
+    button.success {
+      background: #15803d;
+      color: #fff;
+      border-color: transparent;
+    }
+    button.success:hover { filter: brightness(1.08); }
+    button.danger {
+      color: var(--err);
+      border-color: var(--err-bg);
+    }
+    button.sm { padding: 4px 9px; font-size: 12px; }
+
+    .container {
+      max-inline-size: 1440px;
+      margin-inline: auto;
+      padding: 18px 20px 40px;
+    }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 12px;
+      margin-block-end: 18px;
+    }
+    .kpi {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      box-shadow: var(--shadow);
+    }
+    .kpi .k-label { font-size: 12px; color: var(--muted); }
+    .kpi .k-val { font-size: 24px; font-weight: 800; margin-block-start: 4px; font-variant-numeric: tabular-nums; }
+    .kpi .k-sub { font-size: 12px; color: var(--muted); margin-block-start: 2px; }
+    .kpi.alert .k-val { color: var(--err); }
+    .kpi.good .k-val { color: var(--ok); }
+
+    .toast {
+      margin-block-end: 14px;
+      padding: 10px 14px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--accent-soft);
+      color: var(--text);
+      font-size: 13px;
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .toast.show { display: flex; }
+
+    /* Accessible single-row scrollable tablist */
+    .tablist {
+      display: flex;
+      overflow-x: auto;
+      gap: 4px;
+      border-block-end: 1px solid var(--border);
+      margin-block-end: 14px;
+      scroll-snap-type: inline proximity;
+    }
+    .tablist [role="tab"] {
+      position: relative;
+      flex: none;
+      border: 0;
+      border-radius: 8px 8px 0 0;
+      background: transparent;
+      color: var(--muted);
+      padding: 10px 16px;
+      font-weight: 600;
+      scroll-snap-align: start;
+    }
+    .tablist [role="tab"][aria-selected="true"] {
+      color: var(--accent);
+    }
+    .tablist [role="tab"][aria-selected="true"]::after {
+      content: "";
+      position: absolute;
+      inset: auto 0 0;
+      border-block-end: 3px solid var(--accent);
+    }
+    .panel-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      box-shadow: var(--shadow);
+    }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-block-end: 12px;
+    }
+    .toolbar-left, .toolbar-right {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    input[type="search"], input[type="text"], input[type="number"], select {
+      font: inherit;
+      font-size: 13px;
+      padding: 6px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+    }
+    .table-wrapper {
+      overflow: auto;
+      max-inline-size: 100%;
+      max-block-size: min(560px, 65vh);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      container-type: inline-size;
+    }
+    table {
+      inline-size: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      font-size: 13px;
+      font-variant-numeric: tabular-nums;
+    }
+    thead {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 2;
+    }
+    thead th {
+      background: var(--surface-2);
+      color: var(--muted);
+      font-weight: 700;
+      text-align: left;
+      padding: 9px 10px;
+      border-block-end: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    tbody th, tbody td {
+      padding: 8px 10px;
+      border-block-end: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    tbody th {
+      position: sticky;
+      inset-inline-start: 0;
+      z-index: 1;
+      background: var(--surface);
+      font-weight: 700;
+      text-align: left;
+    }
+    tbody tr:hover th, tbody tr:hover td {
+      background: var(--surface-2);
+    }
+    .num { text-align: right; }
+    .pill {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .pill.ok { background: var(--ok-bg); color: var(--ok); }
+    .pill.warn { background: var(--warn-bg); color: var(--warn); }
+    .pill.err { background: var(--err-bg); color: var(--err); }
+    .pill.sys { background: var(--accent-soft); color: var(--accent); }
+
+    .bar-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-inline-size: 150px;
+    }
+    .bar-track {
+      inline-size: 92px;
+      block-size: 8px;
+      background: var(--border);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .bar-fill { block-size: 100%; border-radius: 999px; }
+    .bar-fill.ok { background: var(--ok); }
+    .bar-fill.warn { background: var(--warn); }
+    .bar-fill.err { background: var(--err); }
+
+    /* Native modal dialog */
+    dialog {
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 0;
+      background: var(--surface);
+      color: var(--text);
+      max-inline-size: min(560px, 94vw);
+      inline-size: 100%;
+      box-shadow: 0 20px 50px rgb(0 0 0 / 0.25);
+    }
+    dialog:modal { overscroll-behavior: contain; }
+    dialog::backdrop {
+      background: rgb(15 23 42 / 0.45);
+      backdrop-filter: blur(2px);
+      overflow: hidden;
+      overscroll-behavior: contain;
+    }
+    .dlg-head {
+      padding: 14px 18px;
+      border-block-end: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .dlg-head h1 { margin: 0; font-size: 16px; }
+    .dlg-body {
+      padding: 16px 18px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+    .dlg-body label {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    .dlg-body .full { grid-column: 1 / -1; }
+    .dlg-foot {
+      padding: 12px 18px;
+      border-block-start: 1px solid var(--border);
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+    .hidden-input { display: none; }
+    .path-cell { max-inline-size: 280px; overflow: hidden; text-overflow: ellipsis; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-badge">QJ</div>
+      <div>
+        <h1>QJRouteMac macOS 伴生工作台</h1>
+        <div class="sub" id="snap-label">正在加载工程快照...</div>
+      </div>
+    </div>
+    <div class="actions">
+      <button type="button" id="btn-reload">重新加载 CAD 快照</button>
+      <button type="button" id="btn-open-json">打开 JSON 快照</button>
+      <button type="button" id="btn-route-all" class="primary">一键多约束寻路</button>
+      <button type="button" id="btn-export-xlsx" class="success">导出 5-Sheet Excel (.xlsx)</button>
+      <button type="button" id="btn-export-sync">生成 CAD 回写 (QJSYNC)</button>
+    </div>
+  </header>
+
+  <input type="file" id="file-json" class="hidden-input" accept=".json">
+  <input type="file" id="file-csv" class="hidden-input" accept=".csv,.txt">
+
+  <main class="container">
+    <div id="toast" class="toast" role="status" aria-live="polite">
+      <span id="toast-msg"></span>
+      <button type="button" class="sm" id="toast-close">关闭</button>
+    </div>
+
+    <section class="kpi-grid" aria-label="工程概览指标">
+      <div class="kpi"><div class="k-label">电缆回路总数</div><div class="k-val" id="k-cables">0</div><div class="k-sub" id="k-eqs">设备 0 台</div></div>
+      <div class="kpi"><div class="k-label">电缆统计总长</div><div class="k-val" id="k-len">0.0 m</div><div class="k-sub" id="k-kwave">波形系数 K=1.025</div></div>
+      <div class="kpi" id="kpi-over-box"><div class="k-label">超载桥架 / 埋管</div><div class="k-val" id="k-over">0 / 0</div><div class="k-sub" id="k-routes">桥架 0 | 沟 0 | 井 0 | 管 0</div></div>
+      <div class="kpi" id="kpi-issue-box"><div class="k-label">工程自检告警</div><div class="k-val" id="k-issues">0</div><div class="k-sub" id="k-warns">严重 0 | 警告 0</div></div>
+    </section>
+
+    <div class="tablist" role="tablist" aria-label="工作台视图切换">
+      <button type="button" role="tab" id="tab-cables" aria-selected="true" data-panel="panel-cables">电缆清册与互斥寻路</button>
+      <button type="button" role="tab" id="tab-trays" aria-selected="false" data-panel="panel-trays">桥架/电缆沟热力看板</button>
+      <button type="button" role="tab" id="tab-pipes" aria-selected="false" data-panel="panel-pipes">埋管穿管率与电缆井</button>
+      <button type="button" role="tab" id="tab-issues" aria-selected="false" data-panel="panel-issues">全图工程自检报告</button>
+    </div>
+
+    <!-- Tab 1: Cables -->
+    <section role="tabpanel" id="panel-cables" aria-labelledby="tab-cables">
+      <div class="panel-card">
+        <div class="toolbar">
+          <div class="toolbar-left">
+            <input type="search" id="cab-search" placeholder="搜索编号/设备/型号/互斥组..." aria-label="搜索电缆">
+            <select id="cab-sys-filter" aria-label="按系统筛选">
+              <option value="">全部系统</option>
+              <option value="P">P - 强电电力</option>
+              <option value="E">E - 消防应急</option>
+              <option value="C">C - 弱电控制</option>
+              <option value="DC">DC - 光伏直流</option>
+            </select>
+          </div>
+          <div class="toolbar-right">
+            <button type="button" id="btn-import-csv">导入 CSV / LVSingleLine 表</button>
+            <button type="button" id="btn-add-cable" class="primary">+ 新增电缆回路</button>
+          </div>
+        </div>
+        <div tabindex="0" role="region" aria-label="电缆清册明细表" class="table-wrapper">
+          <table>
+            <thead>
+              <tr>
+                <th>电缆编号</th><th>起点</th><th>终点</th><th>系统</th><th>型号规格</th>
+                <th class="num">根数</th><th class="num">外径</th><th class="num">桥架(m)</th>
+                <th class="num">沟(m)</th><th class="num">埋管(m)</th><th class="num">垂直(m)</th>
+                <th class="num">单根(m)</th><th class="num">总长(m)</th><th class="num">压降ΔU%</th>
+                <th>互斥组</th><th>途径路由</th><th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="tb-cables"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 2: Trays & Trenches -->
+    <section role="tabpanel" id="panel-trays" aria-labelledby="tab-trays" hidden>
+      <div class="panel-card">
+        <div class="toolbar">
+          <div class="toolbar-left"><strong>桥架填充率热力校核（强电 ≤ 40%，弱电 ≤ 50%）与电缆沟列表</strong></div>
+          <div class="toolbar-right">
+            <button type="button" id="btn-upgrade-all" class="primary">一键应用全部推荐扩容/升档</button>
+          </div>
+        </div>
+        <div tabindex="0" role="region" aria-label="桥架填充率热力表" class="table-wrapper">
+          <table>
+            <thead>
+              <tr>
+                <th>编号</th><th>类别</th><th>系统</th><th>规格(mm)</th><th>标高(m)</th>
+                <th>区域</th><th class="num">长度(m)</th><th class="num">穿缆根数</th>
+                <th>填充率热力条</th><th>状态</th><th>推荐扩容规格</th>
+              </tr>
+            </thead>
+            <tbody id="tb-trays"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 3: Pipes & Wells -->
+    <section role="tabpanel" id="panel-pipes" aria-labelledby="tab-pipes" hidden>
+      <div class="panel-card">
+        <div class="toolbar">
+          <div class="toolbar-left"><strong>埋管穿管率 / 单根 1.5D / 弯头限值校核 与 电缆井列表</strong></div>
+          <div class="toolbar-right">
+            <button type="button" id="btn-upgrade-pipes" class="primary">一键反推升档超载埋管</button>
+          </div>
+        </div>
+        <div tabindex="0" role="region" aria-label="埋管校核表" class="table-wrapper">
+          <table>
+            <thead>
+              <tr>
+                <th>编号</th><th>系统</th><th>管材规格</th><th class="num">并行管数</th><th>敷设</th>
+                <th class="num">单管长(m)</th><th class="num">弯头数</th><th class="num">限长(m)</th>
+                <th class="num">穿缆根数</th><th>穿管率</th><th>规范状态</th><th>推荐管径</th>
+              </tr>
+            </thead>
+            <tbody id="tb-pipes"></tbody>
+          </table>
+        </div>
+        <h3 style="margin:18px 0 10px;font-size:14px;">独立电缆井 / 手孔井清单</h3>
+        <div tabindex="0" role="region" aria-label="电缆井清单" class="table-wrapper">
+          <table>
+            <thead>
+              <tr><th>井编号</th><th>系统</th><th>尺寸 W×L×H (mm)</th><th>井底标高(m)</th><th class="num">过井盘留(m)</th><th>区域</th></tr>
+            </thead>
+            <tbody id="tb-wells"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 4: Audit Issues -->
+    <section role="tabpanel" id="panel-issues" aria-labelledby="tab-issues" hidden>
+      <div class="panel-card">
+        <div class="toolbar">
+          <div class="toolbar-left"><strong>全图 2.5D 拓扑连通性、填充率、弯头限值、双电源互斥与压降自检结果</strong></div>
+          <div class="toolbar-right">
+            <button type="button" id="btn-download-xlsx" class="success">直接下载 5-Sheet Excel</button>
+          </div>
+        </div>
+        <div tabindex="0" role="region" aria-label="工程自检报告表" class="table-wrapper">
+          <table>
+            <thead>
+              <tr><th>#</th><th>级别</th><th>校核类别</th><th>关联对象</th><th>问题描述</th><th>工程修改建议</th></tr>
+            </thead>
+            <tbody id="tb-issues"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Native Modal Dialog for Add / Edit Cable -->
+  <dialog id="cable-dlg" aria-labelledby="cable-dlg-title" closedby="any">
+    <form method="dialog" id="cable-form">
+      <div class="dlg-head">
+        <h1 id="cable-dlg-title">编辑电缆回路</h1>
+        <button type="submit" value="cancel" class="sm" aria-label="关闭弹窗">✕</button>
+      </div>
+      <div class="dlg-body">
+        <label>电缆编号 *<input type="text" id="f-cid" required autofocus placeholder="如 WP01"></label>
+        <label>系统类别
+          <select id="f-sys">
+            <option value="P">P - 强电电力</option>
+            <option value="E">E - 消防应急</option>
+            <option value="C">C - 弱电控制</option>
+            <option value="DC">DC - 光伏直流</option>
+          </select>
+        </label>
+        <label>起点设备位号 *<input type="text" id="f-from" list="eq-datalist" required placeholder="如 AA-01"></label>
+        <label>终点设备位号 *<input type="text" id="f-to" list="eq-datalist" required placeholder="如 AP-1F-01"></label>
+        <label class="full">电缆型号规格 *<input type="text" id="f-spec" required value="ZC-YJV-0.6/1kV-4x50+1x25"></label>
+        <label>并联根数<input type="number" id="f-cnt" min="1" step="1" value="1"></label>
+        <label>外径 OD (mm，留空自动估算)<input type="number" id="f-od" min="0" step="0.1" placeholder="自动估算"></label>
+        <label>双电源互斥组 (MutexGroup)<input type="text" id="f-mutex" placeholder="如 FIRE-PUMP-1"></label>
+        <label>计算负荷 kW (用于压降 ΔU%)<input type="number" id="f-kw" min="0" step="0.5" value="0"></label>
+      </div>
+      <div class="dlg-foot">
+        <button type="submit" value="cancel">取消</button>
+        <button type="submit" value="save" class="primary">保存并重算</button>
+      </div>
+    </form>
+  </dialog>
+  <datalist id="eq-datalist"></datalist>
+
+  <script>
+    let STATE = null;
+
+    const $ = (s) => document.querySelector(s);
+    const $$ = (s) => Array.from(document.querySelectorAll(s));
+    const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+    function showToast(msg) {
+      $('#toast-msg').textContent = msg;
+      $('#toast').classList.add('show');
+    }
+    $('#toast-close').addEventListener('click', () => $('#toast').classList.remove('show'));
+
+    async function api(url, body) {
+      const res = await fetch(url, body !== undefined
+        ? { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body) }
+        : {});
+      return await res.json();
+    }
+
+    // Accessible Tabs (click + arrow keys)
+    const tabs = $$('[role="tab"]');
+    function activateTab(tab) {
+      for (const t of tabs) {
+        const on = t === tab;
+        t.setAttribute('aria-selected', on ? 'true' : 'false');
+        const pnl = document.getElementById(t.dataset.panel);
+        if (pnl) pnl.hidden = !on;
+      }
+      tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+    tabs.forEach((tab, idx) => {
+      tab.addEventListener('click', () => activateTab(tab));
+      tab.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowRight') { const nxt = tabs[(idx + 1) % tabs.length]; nxt.focus(); activateTab(nxt); }
+        if (e.key === 'ArrowLeft')  { const prv = tabs[(idx - 1 + tabs.length) % tabs.length]; prv.focus(); activateTab(prv); }
+      });
+    });
+
+    // Safari fallback for <dialog closedby="any">
+    const dlg = $('#cable-dlg');
+    if (!('closedBy' in HTMLDialogElement.prototype)) {
+      const outside = (e, d) => {
+        const r = d.getBoundingClientRect();
+        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+      };
+      let downOut = false;
+      dlg.addEventListener('pointerdown', (e) => { downOut = outside(e, dlg); });
+      dlg.addEventListener('pointerup', (e) => { if (downOut && outside(e, dlg)) dlg.close('cancel'); });
+    }
+
+    function openCableDialog(cab) {
+      $('#cable-dlg-title').textContent = cab ? `编辑电缆 ${cab.cid}` : '新增电缆回路';
+      $('#f-cid').value = cab ? cab.cid : `WP${String((STATE?.cables?.length || 0) + 1).padStart(2, '0')}`;
+      $('#f-sys').value = cab ? (cab.sys || 'P') : 'P';
+      $('#f-from').value = cab ? (cab.from || '') : (STATE?.equipment?.[0]?.tag || '');
+      $('#f-to').value = cab ? (cab.to || '') : (STATE?.equipment?.[1]?.tag || '');
+      $('#f-spec').value = cab ? (cab.spec || '') : 'ZC-YJV-0.6/1kV-4x50+1x25';
+      $('#f-cnt').value = cab ? (cab.cnt || 1) : 1;
+      $('#f-od').value = cab ? (cab.od || '') : '';
+      $('#f-mutex').value = cab ? (cab.mutex || '') : '';
+      $('#f-kw').value = cab ? (cab.kw || 0) : 0;
+      dlg.showModal();
+    }
+
+    dlg.addEventListener('close', async () => {
+      const val = dlg.returnValue;
+      dlg.returnValue = '';
+      if (val !== 'save') return;
+      const r = await api('/api/cable/upsert', {
+        cid: $('#f-cid').value, sys: $('#f-sys').value,
+        from: $('#f-from').value, to: $('#f-to').value,
+        spec: $('#f-spec').value, cnt: Number($('#f-cnt').value || 1),
+        od: $('#f-od').value ? Number($('#f-od').value) : 0,
+        mutex: $('#f-mutex').value, kw: Number($('#f-kw').value || 0),
+      });
+      if (r.ok) {
+        const r2 = await api('/api/route-all', {});
+        render(r2.state);
+        showToast(`${r.message}；${r2.message}`);
+      } else {
+        showToast(r.message || '保存失败');
+      }
+    });
+
+    function render(st) {
+      STATE = st;
+      const k = st.kpi;
+      $('#snap-label').textContent = `${st.dwg_base}  ·  ${st.snapshot_path}`;
+      $('#k-cables').textContent = k.cable_count;
+      $('#k-eqs').textContent = `已识别设备 ${k.eq_count} 台`;
+      $('#k-len').textContent = `${Number(k.total_cable_m).toFixed(1)} m`;
+      $('#k-kwave').textContent = `波形系数 K=${Number(st.k_wave).toFixed(3)}`;
+      $('#k-over').textContent = `${k.over_trays} / ${k.over_pipes}`;
+      $('#k-routes').textContent = `桥架 ${k.tray_count} | 沟 ${k.trench_count} | 井 ${k.well_count} | 管 ${k.pipe_count}`;
+      $('#kpi-over-box').className = 'kpi ' + ((k.over_trays + k.over_pipes) > 0 ? 'alert' : 'good');
+      $('#k-issues').textContent = k.error_count + k.warn_count;
+      $('#k-warns').textContent = `严重 ${k.error_count} | 警告 ${k.warn_count}`;
+      $('#kpi-issue-box').className = 'kpi ' + (k.error_count > 0 ? 'alert' : (k.warn_count > 0 ? '' : 'good'));
+
+      // Equipment autocomplete
+      $('#eq-datalist').innerHTML = (st.equipment || []).map((e) => `<option value="${esc(e.tag)}">${esc(e.eqtype)} (${esc(e.zone)})</option>`).join('');
+
+      renderCables();
+
+      // Trays + Trenches
+      const tRows = (st.trays || []).map((t) => {
+        const cls = t.status === 'OVER' ? 'err' : (t.status === 'WARN' ? 'warn' : 'ok');
+        const lbl = t.status === 'OVER' ? '超载' : (t.status === 'WARN' ? '预警' : '安全');
+        const wPct = Math.min(100, Math.round((t.fill_pct / Math.max(1, t.fill_lim)) * 100));
+        const rec = t.status === 'OVER' ? `<strong>${t.rec_w}×${t.rec_h}</strong> (${t.rec_pct}%)` : '-';
+        return `<tr>
+          <th>${esc(t.id)}</th><td>桥架 (${esc(t.ttype)})</td><td><span class="pill sys">${esc(t.sys)}</span></td>
+          <td>${t.w}×${t.h}</td><td>${Number(t.el1).toFixed(2)}</td><td>${esc(t.zone)}</td>
+          <td class="num">${Number(t.len_m).toFixed(2)}</td><td class="num">${t.cable_cnt}</td>
+          <td><div class="bar-wrap"><div class="bar-track"><div class="bar-fill ${cls}" style="width:${wPct}%"></div></div><span>${Number(t.fill_pct).toFixed(1)}% / ${t.fill_lim}%</span></div></td>
+          <td><span class="pill ${cls}">${lbl}</span></td><td>${rec}</td>
+        </tr>`;
+      }).concat((st.trenches || []).map((g) => `<tr>
+        <th>${esc(g.id)}</th><td>电缆沟 (${g.tiers}层支架)</td><td><span class="pill sys">${esc(g.sys)}</span></td>
+        <td>${g.w}×${g.h}</td><td>${Number(g.el1).toFixed(2)}</td><td>${esc(g.zone)}</td>
+        <td class="num">${Number(g.len_m).toFixed(2)}</td><td class="num">${g.cable_cnt}</td>
+        <td>-</td><td><span class="pill ok">正常</span></td><td>-</td>
+      </tr>`));
+      $('#tb-trays').innerHTML = tRows.join('') || '<tr><td colspan="11">暂无桥架或电缆沟数据</td></tr>';
+
+      // Pipes
+      $('#tb-pipes').innerHTML = (st.pipes || []).map((p) => {
+        const isErr = p.status === 'OVER_FILL' || p.status === 'OVER_DIA';
+        const isWarn = p.status === 'OVER_BEND' || p.status === 'WARN';
+        const cls = isErr ? 'err' : (isWarn ? 'warn' : 'ok');
+        const lbl = p.status === 'OVER_FILL' ? '穿管超载' : (p.status === 'OVER_DIA' ? '管径<1.5D' : (p.status === 'OVER_BEND' ? '弯头超长' : (p.status === 'WARN' ? '预警' : '合规')));
+        const rec = isErr ? `<strong>DN${p.rec_dn}</strong>` : '-';
+        return `<tr>
+          <th>${esc(p.id)}</th><td><span class="pill sys">${esc(p.sys)}</span></td>
+          <td>${esc(p.mat)}DN${p.dn}</td><td class="num">${p.cnt}</td><td>${esc(p.lay)}</td>
+          <td class="num">${Number(p.len_m).toFixed(2)}</td><td class="num">${p.bends}</td><td class="num">${p.max_len}</td>
+          <td class="num">${p.cable_cnt}</td><td>${Number(p.fill_pct).toFixed(1)}%</td>
+          <td><span class="pill ${cls}">${lbl}</span></td><td>${rec}</td>
+        </tr>`;
+      }).join('') || '<tr><td colspan="12">暂无埋管数据</td></tr>';
+
+      // Wells
+      $('#tb-wells').innerHTML = (st.wells || []).map((w) => `<tr>
+        <th>${esc(w.id)}</th><td><span class="pill sys">${esc(w.sys)}</span></td>
+        <td>${w.w} × ${w.l} × ${w.h}</td><td>${Number(w.el).toFixed(2)}</td>
+        <td class="num">${Number(w.extra).toFixed(2)}</td><td>${esc(w.zone)}</td>
+      </tr>`).join('') || '<tr><td colspan="6">暂无电缆井数据</td></tr>';
+
+      // Issues
+      $('#tb-issues').innerHTML = (st.issues || []).length
+        ? st.issues.map((x, i) => {
+            const cls = x.severity === 'ERROR' ? 'err' : (x.severity === 'WARN' ? 'warn' : 'ok');
+            const cn = x.severity === 'ERROR' ? '严重' : (x.severity === 'WARN' ? '警告' : '提示');
+            return `<tr>
+              <th>${i + 1}</th><td><span class="pill ${cls}">${cn}</span></td><td>${esc(x.category)}</td>
+              <td>${esc(x.target)}</td><td style="white-space:normal">${esc(x.message)}</td>
+              <td style="white-space:normal">${esc(x.advice)}</td>
+            </tr>`;
+          }).join('')
+        : '<tr><td colspan="6"><span class="pill ok">100% 通过</span> 全图拓扑连通性、填充率、弯头限值、双电源互斥与压降均符合规范！</td></tr>';
+    }
+
+    function renderCables() {
+      if (!STATE) return;
+      const q = ($('#cab-search').value || '').trim().toLowerCase();
+      const sf = $('#cab-sys-filter').value;
+      const rows = (STATE.cables || []).filter((c) => {
+        if (sf && (c.sys || '').toUpperCase() !== sf) return false;
+        if (!q) return true;
+        return `${c.cid} ${c.from} ${c.to} ${c.spec} ${c.mutex || ''} ${c.path || ''}`.toLowerCase().includes(q);
+      });
+      $('#tb-cables').innerHTML = rows.map((c) => {
+        const vd = c.vdrop_pct == null ? '-' : `<span class="pill ${c.vdrop_pct > 5 ? 'err' : (c.vdrop_pct > 3.5 ? 'warn' : 'ok')}">${Number(c.vdrop_pct).toFixed(2)}%</span>`;
+        const mtx = c.mutex ? `<span class="pill ${c.mutex_conflict ? 'err' : 'sys'}">${esc(c.mutex)}${c.mutex_conflict ? ' 冲突!' : ''}</span>` : '-';
+        const pathTxt = c.route_error ? `<span class="pill err">${esc(c.route_error)}</span>` : esc(c.path || '');
+        return `<tr>
+          <th>${esc(c.cid)}</th><td>${esc(c.from)}</td><td>${esc(c.to)}</td>
+          <td><span class="pill sys">${esc(c.sys)}</span></td><td>${esc(c.spec)}</td>
+          <td class="num">${c.cnt}</td><td class="num">${Number(c.od).toFixed(1)}</td>
+          <td class="num">${Number(c.l_tray || 0).toFixed(1)}</td><td class="num">${Number(c.l_trench || 0).toFixed(1)}</td>
+          <td class="num">${Number(c.l_pipe || 0).toFixed(1)}</td><td class="num">${Number(c.l_vert || 0).toFixed(1)}</td>
+          <td class="num">${Number(c.l_single || 0).toFixed(1)}</td><td class="num"><strong>${Number(c.l_total || 0).toFixed(1)}</strong></td>
+          <td class="num">${vd}</td><td>${mtx}</td>
+          <td class="path-cell" title="${esc(c.path || c.route_error || '')}">${pathTxt}</td>
+          <td>
+            <button type="button" class="sm" data-edit="${esc(c.cid)}">编辑</button>
+            <button type="button" class="sm danger" data-del="${esc(c.cid)}">删</button>
+          </td>
+        </tr>`;
+      }).join('') || '<tr><td colspan="17">暂无匹配的电缆回路</td></tr>';
+    }
+
+    $('#tb-cables').addEventListener('click', async (e) => {
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      if (btn.dataset.edit) {
+        const cab = (STATE.cables || []).find((x) => x.cid === btn.dataset.edit);
+        if (cab) openCableDialog(cab);
+      } else if (btn.dataset.del) {
+        const r = await api('/api/cable/delete', { cid: btn.dataset.del });
+        render(r.state);
+        showToast(r.message);
+      }
+    });
+
+    $('#cab-search').addEventListener('input', renderCables);
+    $('#cab-sys-filter').addEventListener('change', renderCables);
+    $('#btn-add-cable').addEventListener('click', () => openCableDialog(null));
+
+    $('#btn-reload').addEventListener('click', async () => {
+      const r = await api('/api/reload', {});
+      render(r.state);
+      showToast(r.message);
+    });
+    $('#btn-open-json').addEventListener('click', () => $('#file-json').click());
+    $('#file-json').addEventListener('change', async (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      try {
+        const snap = JSON.parse(await f.text());
+        const r = await api('/api/load-snapshot', { snapshot: snap, filename: f.name });
+        render(r.state);
+        showToast(r.message);
+      } catch (err) { showToast('JSON 读取失败: ' + err); }
+      e.target.value = '';
+    });
+
+    $('#btn-import-csv').addEventListener('click', () => $('#file-csv').click());
+    $('#file-csv').addEventListener('change', async (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      const r = await api('/api/import-csv', { csv_text: await f.text() });
+      render(r.state);
+      showToast(r.message);
+      e.target.value = '';
+    });
+
+    $('#btn-route-all').addEventListener('click', async () => {
+      const r = await api('/api/route-all', { include_locked: false });
+      render(r.state);
+      showToast(r.message);
+    });
+
+    async function doUpgradeAll() {
+      const r = await api('/api/upgrade-all', {});
+      render(r.state);
+      showToast(r.message);
+    }
+    $('#btn-upgrade-all').addEventListener('click', doUpgradeAll);
+    $('#btn-upgrade-pipes').addEventListener('click', doUpgradeAll);
+
+    $('#btn-export-xlsx').addEventListener('click', async () => {
+      const r = await api('/api/export-xlsx', { reveal: true });
+      render(r.state);
+      showToast(r.message);
+    });
+    $('#btn-download-xlsx').addEventListener('click', () => { window.location.href = '/api/download-xlsx'; });
+
+    $('#btn-export-sync').addEventListener('click', async () => {
+      const r = await api('/api/export-sync', {});
+      render(r.state);
+      showToast(r.message);
+    });
+
+    api('/api/state').then(render);
+  </script>
+</body>
+</html>

@@ -1,0 +1,29 @@
+#!/bin/zsh
+# QJRoutePanel.app — macOS 原生伴生工作台启动器
+APP_BIN_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_DIR="$(cd "${APP_BIN_DIR}/../../.." && pwd)"
+PANEL_PY="${REPO_DIR}/companion/qj_panel.py"
+
+# 寻找可用 Python 3
+PY=""
+for cand in /opt/homebrew/bin/python3 /usr/local/bin/python3 /usr/bin/python3 "$(command -v python3 2>/dev/null)"; do
+  if [ -n "$cand" ] && [ -x "$cand" ]; then
+    PY="$cand"
+    break
+  fi
+done
+
+if [ -z "$PY" ]; then
+  osascript -e 'display alert "未找到 Python 3" message "请安装 Python 3 (brew install python) 后重试。"'
+  exit 1
+fi
+
+# 若 18765 端口已有工作台在运行，则直接触发热重载并切到前台页面
+if curl -sf -X POST http://127.0.0.1:18765/api/reload -H 'Content-Type: application/json' -d '{}' >/dev/null 2>&1; then
+  open "http://127.0.0.1:18765/"
+  exit 0
+fi
+
+# 后台启动本地服务并打开界面
+nohup "$PY" "$PANEL_PY" >/tmp/qj_route_panel.log 2>&1 &
+exit 0

@@ -2,5 +2,9 @@
 *.bak
 *.dwl
 *.dwl2
+__pycache__/
+*.pyc
 *_qj_snapshot.json
 *_qj_cables.csv
+*_qj_sync.csv
+*_QJ工程量报表.xlsx
