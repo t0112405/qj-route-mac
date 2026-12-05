@@ -18,6 +18,8 @@ if [ -z "$PY" ]; then
   exit 1
 fi
 
+EXPECTED_VER="1.2.6"
+
 # 优先探测已记录的真实运行端口，避免端口被占时多开重复服务进程
 PORT="18765"
 if [ -f /tmp/qj_route_panel.port ]; then
@@ -27,14 +29,25 @@ if [ -f /tmp/qj_route_panel.port ]; then
   fi
 fi
 
-if curl -sf -X POST "http://127.0.0.1:${PORT}/api/reload" -H 'Content-Type: application/json' -d '{}' >/dev/null 2>&1; then
-  open "http://127.0.0.1:${PORT}/"
-  exit 0
-fi
-if [ "$PORT" != "18765" ] && curl -sf -X POST "http://127.0.0.1:18765/api/reload" -H 'Content-Type: application/json' -d '{}' >/dev/null 2>&1; then
-  open "http://127.0.0.1:18765/"
-  exit 0
-fi
+# 检查已运行后台服务是否为最新版本；若版本不符或无版本接口，先平滑重启
+for TRY_PORT in "$PORT" "18765"; do
+  VER_JSON="$(curl -sf "http://127.0.0.1:${TRY_PORT}/api/version" 2>/dev/null || true)"
+  if [ -n "$VER_JSON" ] && echo "$VER_JSON" | grep -q "\"${EXPECTED_VER}\""; then
+    if curl -sf -X POST "http://127.0.0.1:${TRY_PORT}/api/reload" -H 'Content-Type: application/json' -d '{}' >/dev/null 2>&1; then
+      open "http://127.0.0.1:${TRY_PORT}/"
+      exit 0
+    fi
+  elif curl -sf "http://127.0.0.1:${TRY_PORT}/api/state" >/dev/null 2>&1; then
+    # 旧版服务正在运行，按 PID 或端口关闭以便用新代码重启
+    if [ -f /tmp/qj_route_panel.pid ]; then
+      OLD_PID="$(tr -dc '0-9' < /tmp/qj_route_panel.pid)"
+      [ -n "$OLD_PID" ] && kill "$OLD_PID" >/dev/null 2>&1 || true
+    fi
+    pkill -f "companion/qj_panel.py" >/dev/null 2>&1 || true
+    sleep 0.4
+    break
+  fi
+done
 
 # 后台启动本地服务并打开界面
 nohup "$PY" "$PANEL_PY" >/tmp/qj_route_panel.log 2>&1 &

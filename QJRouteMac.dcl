@@ -403,7 +403,7 @@ qj_node_dlg : dialog {
     : row {
       : edit_box {
         key = "ed_step";
-        label = "跨层递增量 (m/层):";
+        label = "层高/阵列步距 (m):";
         edit_width = 8;
         edit_limit = 16;
       }
@@ -421,10 +421,49 @@ qj_node_dlg : dialog {
         edit_width = 12;
         edit_limit = 20;
       }
+      : edit_box {
+        key = "ed_rep_cnt";
+        label = "标准层复倍数 N:";
+        edit_width = 6;
+        edit_limit = 8;
+      }
+    }
+  }
+  : boxed_column {
+    label = "高层配电习惯与竖井竖向桥架配置 (仅 RISER)";
+    : popup_list {
+      key = "pop_feed";
+      label = "高层配电模式:";
+      edit_width = 36;
+    }
+    : popup_list {
+      key = "pop_vtray";
+      label = "竖井竖向桥架:";
+      edit_width = 36;
+    }
+    : row {
+      : edit_box {
+        key = "ed_vtw";
+        label = "竖向宽W(mm):";
+        edit_width = 7;
+        edit_limit = 12;
+      }
+      : edit_box {
+        key = "ed_vth";
+        label = "竖向高H(mm):";
+        edit_width = 7;
+        edit_limit = 12;
+      }
+      : edit_box {
+        key = "ed_vlen";
+        label = "竖向高(m,0=自动):";
+        edit_width = 7;
+        edit_limit = 12;
+      }
     }
     : text {
       key = "txt_hint";
-      label = "跨层竖井: 同编号连续放各层，第2个自动标高+递增量、楼层+1！";
+      label = "标准层复用: 设复倍数 N>1 (如10=每3层1箱共30层) 即可按同分区 ZONE 自动算量!";
     }
   }
   ok_cancel;

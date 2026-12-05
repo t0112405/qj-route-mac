@@ -669,6 +669,33 @@ class QJProjectEngine:
             l_single = apply_round(l_net * k_wave, round_mode)
             l_total = round(l_single * cnt, 2)
 
+            # Standard-floor RISER array multiplier (radial vs trunk)
+            rep_cnt = 1
+            rep_step = 0.0
+            rep_feed = "RADIAL"
+            std_zone = ""
+            rids_upper = {r.upper() for r in rids}
+            for nd in self.data.get("nodes", []):
+                if (nd.get("ntype") or "").upper() == "RISER":
+                    pk = (nd.get("portal") or "").strip().upper()
+                    if pk and pk in rids_upper:
+                        rc = max(1, int(nd.get("repcnt", 1) or 1))
+                        if rc > rep_cnt:
+                            rep_cnt = rc
+                            rep_step = float(nd.get("step", 3.0) or 3.0)
+                            rep_feed = (nd.get("feed") or "RADIAL").strip().upper()
+                            std_zone = (nd.get("zone") or "").strip()
+            if rep_cnt > 1:
+                if rep_feed == "TRUNK":
+                    l_single = apply_round((l_net * k_wave) + k_wave * rep_step * (rep_cnt - 1), round_mode)
+                    l_total = round(l_single * cnt, 2)
+                else:
+                    l_total = round(cnt * (rep_cnt * l_single + k_wave * rep_step * rep_cnt * (rep_cnt - 1) * 0.5), 2)
+
+            cab["repcnt"] = rep_cnt
+            cab["repstep"] = round(rep_step, 2)
+            cab["feed"] = rep_feed
+            cab["stdzone"] = std_zone
             cab["l_tray"] = round(l_tray, 2)
             cab["l_trench"] = round(l_trench, 2)
             cab["l_pipe"] = round(l_pipe, 2)
@@ -695,10 +722,25 @@ class QJProjectEngine:
         cables = self.data["cables"]
         issues: list[dict[str, str]] = []
 
-        # 1. Voltage drop & cable health
+        # 1. Voltage drop & cable health (evaluate top floor when standard-floor array is active)
+        k_wave = float(self.data.get("settings", {}).get("k_wave", self.data.get("k_wave", 1.025)))
+        zone_mult: dict[str, int] = {}
+        for nd in self.data.get("nodes", []):
+            if (nd.get("ntype") or "").upper() == "RISER":
+                zn = (nd.get("zone") or "").strip().upper()
+                rc = max(1, int(nd.get("repcnt", 1) or 1))
+                if zn and rc > 1:
+                    zone_mult[zn] = max(zone_mult.get(zn, 1), rc)
+
         for c in cables:
             kw = float(c.get("kw") or 0.0)
-            vd = calc_voltage_drop_pct(c.get("spec", ""), c.get("sys", "P"), float(c.get("l_single", 0.0)), int(c.get("cnt", 1)), kw)
+            rc = max(1, int(c.get("repcnt", 1) or 1))
+            rstep = float(c.get("repstep", 0.0) or 0.0)
+            rfeed = (c.get("feed") or "RADIAL").strip().upper()
+            l_eval = float(c.get("l_single", 0.0))
+            if rc > 1 and rfeed == "RADIAL":
+                l_eval = l_eval + k_wave * rstep * (rc - 1)
+            vd = calc_voltage_drop_pct(c.get("spec", ""), c.get("sys", "P"), l_eval, int(c.get("cnt", 1)), kw)
             c["vdrop_pct"] = vd
             if vd is not None and vd > 5.0:
                 issues.append({
@@ -725,12 +767,13 @@ class QJProjectEngine:
                     "advice": "请检查起止设备距离及中间桥架/电缆井/埋管连通性。",
                 })
 
-        # 2. Tray fill rates
+        # 2. Tray fill rates (multiply radial standard-floor cables by N on non-standard-floor upstream trays)
         trays_out = []
         over_trays = 0
         for t in self.data["trays"]:
             tid = t.get("id", "")
             sys_ = (t.get("sys") or "P").upper()
+            tzone = (t.get("zone") or "1F").strip().upper()
             w, h = float(t.get("w", 300)), float(t.get("h", 150))
             cap = max(1.0, w * h)
             used = 0.0
@@ -739,17 +782,23 @@ class QJProjectEngine:
                 rids = [x.strip() for x in (c.get("rids") or "").split(",") if x.strip()]
                 if tid in rids:
                     n_c = max(1, int(c.get("cnt", 1)))
+                    rc = max(1, int(c.get("repcnt", 1) or 1))
+                    rfeed = (c.get("feed") or "RADIAL").strip().upper()
+                    cz = (c.get("stdzone") or "").strip().upper()
+                    mult = rc if (rc > 1 and rfeed == "RADIAL" and tzone != cz) else 1
                     od = float(c.get("od", 20.0))
-                    used += n_c * 0.785398 * od * od
-                    ccnt += n_c
+                    used += (n_c * mult) * 0.785398 * od * od
+                    ccnt += n_c * mult
             pct = 100.0 * used / cap
             lim = 50.0 if sys_ == "C" else 40.0
             status = "OVER" if pct > lim else ("WARN" if pct >= 0.75 * lim else "OK")
             rec_w, rec_h, rec_pct = recommend_tray_size(used, sys_, w, h) if status == "OVER" else (int(w), int(h), pct)
+            zm = zone_mult.get(tzone, 1)
             row = dict(t)
             row.update({
                 "cable_cnt": ccnt, "fill_pct": round(pct, 2), "fill_lim": lim,
                 "status": status, "rec_w": int(rec_w), "rec_h": int(rec_h), "rec_pct": round(rec_pct, 1),
+                "zone_mult": zm, "total_len_m": round(float(t.get("len_m", 0.0)) * zm, 2),
             })
             trays_out.append(row)
             if status == "OVER":
@@ -764,9 +813,13 @@ class QJProjectEngine:
         trenches_out = []
         for tr in self.data["trenches"]:
             gid = tr.get("id", "")
+            tr_zone = (tr.get("zone") or "OUT").strip().upper()
+            zm = zone_mult.get(tr_zone, 1)
             ccnt = sum(max(1, int(c.get("cnt", 1))) for c in cables if gid in [x.strip() for x in (c.get("rids") or "").split(",")])
             row = dict(tr)
             row["cable_cnt"] = ccnt
+            row["zone_mult"] = zm
+            row["total_len_m"] = round(float(tr.get("len_m", 0.0)) * zm, 2)
             trenches_out.append(row)
 
         # 4. Pipe fill rates, 1.5D & bend limits
@@ -805,11 +858,14 @@ class QJProjectEngine:
             else:
                 status = "OK"
             rec_dn, rec_pct = recommend_pipe_dn(used, max_od, pcnt, dn) if status in ("OVER_FILL", "OVER_DIA") else (int(dn), pct)
+            pzone = (p.get("zone") or "1F").strip().upper()
+            zm = zone_mult.get(pzone, 1)
             row = dict(p)
             row.update({
                 "cable_cnt": ccnt, "fill_pct": round(pct, 2), "max_od": round(max_od, 1),
                 "din": round(din, 1), "bends": bends, "max_len": max_len,
                 "status": status, "rec_dn": int(rec_dn), "rec_pct": round(rec_pct, 1),
+                "zone_mult": zm,
             })
             pipes_out.append(row)
             if status in ("OVER_FILL", "OVER_DIA"):
@@ -825,6 +881,80 @@ class QJProjectEngine:
                     "severity": "WARN", "category": "埋管弯头/管长超限", "target": pid,
                     "message": f"含 {bends} 个弯头，单段长 {len_m:.1f}m > GB 50217 限值 {max_len:.0f}m",
                     "advice": "建议在管段中点使用 QJNODE 增设过线盒 (JB) 或手孔井。",
+                })
+
+        # 4b. Vertical Riser Shaft Tray Sizing & BOM
+        riser_groups: dict[str, dict[str, Any]] = {}
+        for nd in self.data.get("nodes", []):
+            if (nd.get("ntype") or "").upper() != "RISER":
+                continue
+            p = (nd.get("portal") or "").strip()
+            pk = p.upper()
+            if not pk:
+                continue
+            el1 = float(nd.get("el1", 0.0) or 0.0)
+            step = float(nd.get("step", 3.0) or 3.0)
+            rc = max(1, int(nd.get("repcnt", 1) or 1))
+            feed = (nd.get("feed") or "RADIAL").strip().upper()
+            sys_ = (nd.get("sys") or "ALL").strip().upper()
+            vtw = float(nd.get("vtw", 0.0) or 0.0)
+            vth = float(nd.get("vth", 0.0) or 0.0)
+            vlen = float(nd.get("vlen", 0.0) or 0.0)
+            top_el = el1 + max(0, rc - 1) * step
+            g = riser_groups.get(pk)
+            if g is None:
+                riser_groups[pk] = {
+                    "portal": p, "sys": sys_, "vtw": vtw, "vth": vth, "vlen": vlen,
+                    "min_el": el1, "max_el": top_el, "repcnt": rc, "feed": feed,
+                    "zone": (nd.get("zone") or "1F").strip(),
+                }
+            else:
+                if g["sys"] == "ALL" and sys_ != "ALL":
+                    g["sys"] = sys_
+                g["vtw"] = max(g["vtw"], vtw)
+                g["vth"] = max(g["vth"], vth)
+                g["vlen"] = max(g["vlen"], vlen)
+                g["min_el"] = min(g["min_el"], el1)
+                g["max_el"] = max(g["max_el"], top_el)
+                if rc > g["repcnt"]:
+                    g["repcnt"] = rc
+                    g["feed"] = feed
+                    g["zone"] = (nd.get("zone") or g["zone"]).strip()
+
+        risers_out = []
+        for pk, g in riser_groups.items():
+            vtw, vth = g["vtw"], g["vth"]
+            if vtw <= 0 or vth <= 0:
+                continue
+            vlen = g["vlen"] if g["vlen"] > 0 else max(0.0, g["max_el"] - g["min_el"])
+            used = 0.0
+            ccnt = 0
+            for c in cables:
+                rids_u = [x.strip().upper() for x in (c.get("rids") or "").split(",") if x.strip()]
+                if pk in rids_u:
+                    n_c = max(1, int(c.get("cnt", 1)))
+                    mult = g["repcnt"] if (g["repcnt"] > 1 and g["feed"] == "RADIAL") else 1
+                    od = float(c.get("od", 20.0))
+                    used += (n_c * mult) * 0.785398 * od * od
+                    ccnt += n_c * mult
+            cap = max(1.0, vtw * vth)
+            pct = 100.0 * used / cap
+            lim = 50.0 if g["sys"] == "C" else 40.0
+            status = "OVER" if pct > lim else ("WARN" if pct >= 0.75 * lim else "OK")
+            rec_w, rec_h, rec_pct = recommend_tray_size(used, g["sys"], vtw, vth) if status == "OVER" else (int(vtw), int(vth), pct)
+            risers_out.append({
+                "portal": g["portal"], "sys": g["sys"], "w": int(vtw), "h": int(vth),
+                "len_m": round(vlen, 2), "min_el": round(g["min_el"], 2), "max_el": round(g["max_el"], 2),
+                "repcnt": g["repcnt"], "feed": g["feed"], "zone": g["zone"],
+                "cable_cnt": ccnt, "fill_pct": round(pct, 2), "fill_lim": lim,
+                "status": status, "rec_w": int(rec_w), "rec_h": int(rec_h), "rec_pct": round(rec_pct, 1),
+            })
+            if status == "OVER":
+                over_trays += 1
+                issues.append({
+                    "severity": "ERROR", "category": "竖井竖向桥架超载", "target": g["portal"],
+                    "message": f"竖井 {g['portal']} ({int(vtw)}x{int(vth)}, 高 {vlen:.2f}m) 穿缆 {ccnt} 根，填充率 {pct:.1f}% > {lim:.0f}%",
+                    "advice": f"建议将竖向桥架扩容至 {int(rec_w)}x{int(rec_h)} (扩容后 {rec_pct:.1f}%)。",
                 })
 
         # 5. Topology BFS audit (isolated EQs, disconnected subnets, unpaired risers, duplicate tags)
@@ -901,6 +1031,7 @@ class QJProjectEngine:
             "settings": self.data["settings"],
             "cables": cables,
             "trays": trays_out,
+            "riser_trays": risers_out,
             "trenches": trenches_out,
             "pipes": pipes_out,
             "wells": self.data["wells"],

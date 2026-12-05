@@ -35,6 +35,8 @@ LATEST_PTR = "/tmp/qj_route_latest.txt"
 LATEST_SNAPSHOT_TMP = "/tmp/qj_route_latest_snapshot.json"
 SYNC_LATEST_CSV = "/tmp/qj_route_sync_latest.csv"
 PORT_FILE = "/tmp/qj_route_panel.port"
+PID_FILE = "/tmp/qj_route_panel.pid"
+PANEL_VERSION = "1.2.6"
 
 
 def decode_acad_unicode(s: str | None) -> str:
@@ -42,6 +44,20 @@ def decode_acad_unicode(s: str | None) -> str:
     if not s:
         return ""
     return re.sub(r"\\U\+([0-9A-Fa-f]{4})", lambda m: chr(int(m.group(1), 16)), str(s))
+
+
+def sanitize_acad_json_text(raw: str) -> str:
+    """Convert AutoCAD for Mac MIF \\U+XXXX escapes inside JSON text to valid JSON \\uXXXX escapes."""
+    if not raw:
+        return raw
+    return re.sub(r"(?<!\\)\\U\+([0-9A-Fa-f]{4})", lambda m: "\\u" + m.group(1), raw)
+
+
+def load_json_with_acad_sanitize(path: str) -> dict[str, Any]:
+    """Read a JSON snapshot file safely even when AutoCAD wrote raw \\U+XXXX escapes."""
+    with open(path, "r", encoding="utf-8-sig") as f:
+        raw = f.read()
+    return json.loads(sanitize_acad_json_text(raw))
 
 
 def resolve_latest_snapshot_path() -> str | None:
@@ -138,8 +154,7 @@ class PanelState:
         self.engine.route_all_cables()
 
     def load_file(self, path: str) -> None:
-        with open(path, "r", encoding="utf-8-sig") as f:
-            snap = json.load(f)
+        snap = load_json_with_acad_sanitize(path)
         if isinstance(snap, dict):
             for k in ("dwg_dir", "dwg_base", "dwg_file"):
                 if k in snap and isinstance(snap[k], str):
@@ -218,6 +233,10 @@ def make_handler(state: PanelState):
                 self.wfile.write(body)
                 return
 
+            if self.path == "/api/version":
+                self._send_json({"version": PANEL_VERSION, "pid": os.getpid()})
+                return
+
             if self.path == "/api/state":
                 with state.lock:
                     self._send_json(state.payload())
@@ -254,9 +273,12 @@ def make_handler(state: PanelState):
                     if not target and state.snapshot_path and os.path.isfile(state.snapshot_path):
                         target = state.snapshot_path
                     if target:
-                        state.load_file(target)
-                        pl = state.payload()
-                        self._send_json({"ok": True, "message": f"已加载当前 CAD 图纸快照: {pl.get('dwg_file', os.path.basename(target))}", "state": pl})
+                        try:
+                            state.load_file(target)
+                            pl = state.payload()
+                            self._send_json({"ok": True, "message": f"已加载当前 CAD 图纸快照: {pl.get('dwg_file', os.path.basename(target))}", "state": pl})
+                        except Exception as exc:
+                            self._send_json({"ok": False, "message": f"快照解析失败 ({os.path.basename(target)}): {exc}", "state": state.payload()}, 500)
                     else:
                         self._send_json({"ok": False, "message": "未找到 CAD 导出的快照文件，请先在 AutoCAD 中运行 QJPANEL 或 QJEXPORT。", "state": state.payload()})
                     return
@@ -385,8 +407,7 @@ def main() -> None:
     if len(sys.argv) >= 3 and sys.argv[1] == "--cli-xlsx":
         snap_path = sys.argv[2]
         out_xlsx = sys.argv[3] if len(sys.argv) >= 4 else os.path.splitext(snap_path)[0] + "_QJ工程量报表.xlsx"
-        with open(snap_path, "r", encoding="utf-8-sig") as f:
-            eng = QJProjectEngine(json.load(f))
+        eng = QJProjectEngine(load_json_with_acad_sanitize(snap_path))
         export_excel_report(eng.analyze(), out_xlsx)
         print(out_xlsx)
         return
@@ -398,6 +419,8 @@ def main() -> None:
     try:
         with open(PORT_FILE, "w", encoding="utf-8") as pf:
             pf.write(str(port))
+        with open(PID_FILE, "w", encoding="utf-8") as pidf:
+            pidf.write(str(os.getpid()))
     except OSError:
         pass
     url = f"http://127.0.0.1:{port}/"
@@ -413,6 +436,8 @@ def main() -> None:
         try:
             if os.path.isfile(PORT_FILE) and open(PORT_FILE, "r", encoding="utf-8").read().strip() == str(port):
                 os.remove(PORT_FILE)
+            if os.path.isfile(PID_FILE) and open(PID_FILE, "r", encoding="utf-8").read().strip() == str(os.getpid()):
+                os.remove(PID_FILE)
         except OSError:
             pass
 

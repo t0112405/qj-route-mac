@@ -279,6 +279,7 @@ def export_excel_report(report_data: dict, out_path: str) -> str:
 
     cables: list[dict] = report_data.get("cables", [])
     trays: list[dict] = report_data.get("trays", [])
+    riser_trays: list[dict] = report_data.get("riser_trays", [])
     trenches: list[dict] = report_data.get("trenches", [])
     pipes: list[dict] = report_data.get("pipes", [])
     wells: list[dict] = report_data.get("wells", [])
@@ -407,7 +408,8 @@ def export_excel_report(report_data: dict, out_path: str) -> str:
     tot_t_len = 0.0
     tot_hangers = 0
     for t in trays:
-        length_m = round(float(t.get("len_m", 0.0)), 2)
+        zm = max(1, int(t.get("zone_mult", 1) or 1))
+        length_m = round(float(t.get("len_m", 0.0)) * zm, 2)
         hangers = max(1, math.ceil(length_m / 1.8)) if length_m > 0 else 0
         tot_t_len += length_m
         tot_hangers += hangers
@@ -423,24 +425,46 @@ def export_excel_report(report_data: dict, out_path: str) -> str:
         s3.add_row([
             ("桥架", 13, None), (t.get("id", ""), 13, None), (t.get("sys", "P"), 13, None),
             (t.get("ttype", "CT"), 13, None), (f"{int(float(t.get('w', 300)))}x{int(float(t.get('h', 150)))}", 13, None),
-            (el_str, 13, None), (t.get("zone", "1F"), 13, None),
+            (el_str, 13, None), (f"{t.get('zone', '1F')} (×{zm})" if zm > 1 else str(t.get("zone", "1F")), 13, None),
             (length_m, 4, None), (hangers, 5, None), (int(t.get("cable_cnt", 0)), 5, None),
             (round(pct, 4), 6, None), (round(lim, 4), 6, None), (st_lbl, st_idx, None), (rec, 13, None),
         ])
+    for rt in riser_trays:
+        length_m = round(float(rt.get("len_m", 0.0)), 2)
+        hangers = max(1, math.ceil(length_m / 1.5)) if length_m > 0 else 0
+        tot_t_len += length_m
+        tot_hangers += hangers
+        pct = float(rt.get("fill_pct", 0.0)) / 100.0
+        lim = float(rt.get("fill_lim", 40.0)) / 100.0
+        st = rt.get("status", "OK")
+        st_idx = 9 if st == "OVER" else (8 if st == "WARN" else 7)
+        st_lbl = "超载" if st == "OVER" else ("预警" if st == "WARN" else "安全")
+        rec = f"{int(rt['rec_w'])}x{int(rt['rec_h'])}" if st == "OVER" and rt.get("rec_w") else "-"
+        el_str = f"{float(rt.get('min_el', 0.0)):+.2f}→{float(rt.get('max_el', 0.0)):+.2f}"
+        feed_lbl = "树干" if rt.get("feed") == "TRUNK" else "放射"
+        s3.add_row([
+            ("竖井桥架", 13, None), (rt.get("portal", ""), 13, None), (rt.get("sys", "ALL"), 13, None),
+            (feed_lbl, 13, None), (f"{int(rt.get('w', 300))}x{int(rt.get('h', 150))}", 13, None),
+            (el_str, 13, None), (rt.get("zone", "1F"), 13, None),
+            (length_m, 4, None), (hangers, 5, None), (int(rt.get("cable_cnt", 0)), 5, None),
+            (round(pct, 4), 6, None), (round(lim, 4), 6, None), (st_lbl, st_idx, None), (rec, 13, None),
+        ])
     for tr in trenches:
-        length_m = round(float(tr.get("len_m", 0.0)), 2)
+        zm = max(1, int(tr.get("zone_mult", 1) or 1))
+        length_m = round(float(tr.get("len_m", 0.0)) * zm, 2)
         tiers = int(tr.get("tiers", 2))
         brackets = max(1, math.ceil(length_m / 1.0)) * tiers if length_m > 0 else 0
         tot_t_len += length_m
         tot_hangers += brackets
+        zone_lbl = f"{tr.get('zone', 'OUT')} (×{zm})" if zm > 1 else str(tr.get("zone", "OUT"))
         s3.add_row([
             ("电缆沟", 13, None), (tr.get("id", ""), 13, None), (tr.get("sys", "ALL"), 13, None),
             (f"{tiers}层支架", 13, None), (f"{int(float(tr.get('w', 600)))}x{int(float(tr.get('h', 800)))}", 13, None),
-            (f"{float(tr.get('el1', -0.8)):+.2f}", 13, None), (tr.get("zone", "OUT"), 13, None),
+            (f"{float(tr.get('el1', -0.8)):+.2f}", 13, None), (zone_lbl, 13, None),
             (length_m, 4, None), (brackets, 5, None), (int(tr.get("cable_cnt", 0)), 5, None),
             ("-", 13, None), ("-", 13, None), ("正常", 7, None), ("-", 13, None),
         ])
-    row_cnt_3 = len(trays) + len(trenches)
+    row_cnt_3 = len(trays) + len(riser_trays) + len(trenches)
     if row_cnt_3:
         t_end = t_start + row_cnt_3 - 1
         s3.add_row([
@@ -465,8 +489,9 @@ def export_excel_report(report_data: dict, out_path: str) -> str:
     tot_p_len = 0.0
     for p in pipes:
         pcnt = int(p.get("cnt", 1))
+        zm = max(1, int(p.get("zone_mult", 1) or 1))
         slen = round(float(p.get("len_m", 0.0)), 2)
-        tlen = round(slen * pcnt, 2)
+        tlen = round(slen * pcnt * zm, 2)
         tot_p_len += tlen
         pct = float(p.get("fill_pct", 0.0)) / 100.0
         st = p.get("status", "OK")
