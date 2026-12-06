@@ -580,7 +580,7 @@ qj_link_dlg : dialog {
     label = "敷设选项";
     : toggle {
       key = "tg_via";
-      label = "确定后在图上点选 1 个必经节点/桥架/电缆沟 (Via)";
+      label = "确定后在图上依次点选多个必经节点/桥架/电缆沟 (回车结束选点)";
     }
     : toggle {
       key = "tg_trace";

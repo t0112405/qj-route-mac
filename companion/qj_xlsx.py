@@ -283,14 +283,24 @@ def export_excel_report(report_data: dict, out_path: str) -> str:
     trenches: list[dict] = report_data.get("trenches", [])
     pipes: list[dict] = report_data.get("pipes", [])
     wells: list[dict] = report_data.get("wells", [])
+    equipment: list[dict] = report_data.get("equipment", [])
     issues: list[dict] = report_data.get("issues", [])
+    eq_name_map = {
+        str(eq.get("tag") or "").strip().upper(): str(eq.get("name") or "").strip()
+        for eq in equipment
+    }
+
+    def _fmt_eq(tag: str, fallback_name: str = "") -> str:
+        t = (tag or "").strip()
+        nm = (fallback_name or eq_name_map.get(t.upper(), "")).strip()
+        return f"{t} ({nm})" if nm and nm.upper() != t.upper() else t
 
     # ------------------------------------------------------------------
     # Sheet 1: 电缆清册明细
     # ------------------------------------------------------------------
     s1 = _SheetBuilder("电缆清册明细", ss)
     h1 = [
-        "电缆编号", "起点设备", "终点设备", "系统", "电缆型号规格", "根数", "外径(mm)",
+        "电缆编号", "起点设备(含中文名)", "终点设备(含中文名)", "系统", "电缆型号规格", "根数", "外径(mm)",
         "桥架(m)", "电缆沟(m)", "埋管(m)", "垂直(m)", "引出(m)", "端头预留(m)", "过井盘留(m)",
         "波形系数", "单根长(m)", "总长(m)", "压降ΔU%", "互斥组", "途径路由"
     ]
@@ -303,8 +313,8 @@ def export_excel_report(report_data: dict, out_path: str) -> str:
         vd_val = "" if vd is None else f"{vd:.2f}%"
         s1.add_row([
             (c.get("cid", ""), 13, None),
-            (c.get("from", ""), 13, None),
-            (c.get("to", ""), 13, None),
+            (_fmt_eq(c.get("from", ""), c.get("from_name", "")), 0, None),
+            (_fmt_eq(c.get("to", ""), c.get("to_name", "")), 0, None),
             (c.get("sys", "P"), 13, None),
             (c.get("spec", ""), 0, None),
             (int(c.get("cnt", 1)), 5, None),
@@ -350,6 +360,23 @@ def export_excel_report(report_data: dict, out_path: str) -> str:
             (tot_all, 11, f"SUM(Q{c_start_row}:Q{c_end_row})"),
             ("", 10, None), ("", 10, None), ("", 10, None),
         ], height=23.0)
+
+    if equipment:
+        s1.add_blank()
+        s1.add_section_header(f"电气设备清单 (共 {len(equipment)} 台)", len(h1))
+        s1.add_headers(["设备位号", "设备中文名称", "类型", "楼层分区", "安装标高(m)", "进线方式", "端头预留(m)", "宽W(mm)", "深D(mm)"] + [""] * (len(h1) - 9))
+        for eq in equipment:
+            s1.add_row([
+                (eq.get("tag", ""), 13, None),
+                (eq.get("name", ""), 0, None),
+                (eq.get("eqtype", "AP"), 13, None),
+                (eq.get("zone", "1F"), 13, None),
+                (f"{float(eq.get('el', 0.0)):+.2f}", 13, None),
+                (eq.get("entry", "TOP"), 13, None),
+                (round(float(eq.get("reserve", 1.5)), 2), 4, None),
+                (int(float(eq.get("w", 500))), 5, None),
+                (int(float(eq.get("d", 400))), 5, None),
+            ] + [("", 0, None)] * (len(h1) - 9))
 
     # ------------------------------------------------------------------
     # Sheet 2: 电缆采购汇总 (with live SUMIF / COUNTIF formulas!)
@@ -532,6 +559,23 @@ def export_excel_report(report_data: dict, out_path: str) -> str:
             ("", 10, None), ("", 10, None), ("", 10, None), ("", 10, None), ("", 10, None),
             ("", 10, None), ("", 10, None), ("", 10, None),
         ], height=23.0)
+
+    if equipment:
+        s1.add_blank()
+        s1.add_section_header(f"电气设备清单 (共 {len(equipment)} 台)", len(h1))
+        s1.add_headers(["设备位号", "设备中文名称", "类型", "楼层分区", "安装标高(m)", "进线方式", "端头预留(m)", "宽W(mm)", "深D(mm)"] + [""] * (len(h1) - 9))
+        for eq in equipment:
+            s1.add_row([
+                (eq.get("tag", ""), 13, None),
+                (eq.get("name", ""), 0, None),
+                (eq.get("eqtype", "AP"), 13, None),
+                (eq.get("zone", "1F"), 13, None),
+                (f"{float(eq.get('el', 0.0)):+.2f}", 13, None),
+                (eq.get("entry", "TOP"), 13, None),
+                (round(float(eq.get("reserve", 1.5)), 2), 4, None),
+                (int(float(eq.get("w", 500))), 5, None),
+                (int(float(eq.get("d", 400))), 5, None),
+            ] + [("", 0, None)] * (len(h1) - 9))
 
     s4.add_blank()
     s4.add_section_header(f"电缆井 / 手孔井清单 (共 {len(wells)} 座)", len(h4))

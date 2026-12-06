@@ -731,7 +731,13 @@ class QJProjectEngine:
                 if zn and rc > 1:
                     zone_mult[zn] = max(zone_mult.get(zn, 1), rc)
 
+        eq_name_map = {
+            str(eq.get("tag") or "").strip().upper(): str(eq.get("name") or "").strip()
+            for eq in self.data.get("equipment", [])
+        }
         for c in cables:
+            c["from_name"] = eq_name_map.get(str(c.get("from") or "").strip().upper(), "")
+            c["to_name"] = eq_name_map.get(str(c.get("to") or "").strip().upper(), "")
             kw = float(c.get("kw") or 0.0)
             rc = max(1, int(c.get("repcnt", 1) or 1))
             rstep = float(c.get("repstep", 0.0) or 0.0)

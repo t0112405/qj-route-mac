@@ -1831,7 +1831,7 @@
           "  : edit_box { key = \"ed_spec\"; label = \"Spec:\"; edit_width = 30; }"
           "  : row { : edit_box { key = \"ed_n\"; label = \"Count:\"; edit_width = 6; }"
           "          : edit_box { key = \"ed_od\"; label = \"OD(mm):\"; edit_width = 8; } }"
-          "  : toggle { key = \"tg_via\"; label = \"Pick Via Point\"; }"
+          "  : toggle { key = \"tg_via\"; label = \"Pick Multi Via Points (Enter=Done)\"; }"
           "  : toggle { key = \"tg_trace\"; label = \"Highlight Route\"; }"
           "  ok_cancel; }"
           "qj_set_dlg : dialog { label = \"Settings (QJSET)\";"
@@ -2588,7 +2588,9 @@
     (princ (strcat "\n[敷设参数确认] " *QJ-CAB-ID* " (" *QJ-CAB-SYS* ") | " (itoa *QJ-CAB-N*) "x(" *QJ-CAB-SPEC*
                    ") | " (qj:fmt *QJ-CAB-VOLT* 0) "V Pe=" (qj:fmt *QJ-CAB-PE* 1) "kW Kx=" (qj:fmt *QJ-CAB-KX* 2)
                    " cosφ=" (qj:fmt *QJ-CAB-PF* 2) " | Pc=" (qj:fmt *QJ-CAB-KW* 1) "kW Ic=" (qj:fmt *QJ-CAB-IC* 1)
-                   "A | K敷设=" (qj:fmt *QJ-CAB-KLAY* 2) " Iz'=" (qj:fmt *QJ-CAB-IZ* 0) "A"))
+                   "A | K敷设=" (qj:fmt *QJ-CAB-KLAY* 2) " Iz'=" (qj:fmt *QJ-CAB-IZ* 0) "A"
+                   " | 必经节点=" (if *QJ-CAB-VIA* "开启(多点)" "关闭")
+                   " | 敷设后高亮=" (if *QJ-CAB-TRACE* "开启" "关闭")))
   )
   ok
 )
@@ -3339,6 +3341,205 @@
   (reverse spans)
 )
 
+;; 辅助: 估算单行/多行文字视觉宽高 (list w h)
+(defun qj:est-text-size (txt th / n i ch cur-w max-w lines)
+  (setq n (strlen txt) i 1 cur-w 0.0 max-w 0.0 lines 1)
+  (while (<= i n)
+    (if (and (< i n) (= (strcase (substr txt i 2)) "\\P"))
+      (progn
+        (if (> cur-w max-w) (setq max-w cur-w))
+        (setq cur-w 0.0 lines (1+ lines) i (+ i 2))
+      )
+      (progn
+        (setq ch (ascii (substr txt i 1)))
+        (setq cur-w (+ cur-w (* th (if (> ch 127) 0.42 0.62)))
+              i (1+ i))
+      )
+    )
+  )
+  (if (> cur-w max-w) (setq max-w cur-w))
+  (list (max th max-w) (* (float lines) th 1.38))
+)
+
+;; 辅助: 根据对齐方式 att (1..9) 计算文字包围盒 (list minx miny maxx maxy)
+(defun qj:text-bbox (lpt w h att / x y minx miny maxx maxy)
+  (setq x (car lpt) y (cadr lpt))
+  (cond
+    ((member att '(1 4 7)) (setq minx x maxx (+ x w)))
+    ((member att '(3 6 9)) (setq minx (- x w) maxx x))
+    (T                     (setq minx (- x (* 0.5 w)) maxx (+ x (* 0.5 w))))
+  )
+  (cond
+    ((member att '(7 8 9)) (setq miny (- y h) maxy y))
+    ((member att '(1 2 3)) (setq miny y maxy (+ y h)))
+    (T                     (setq miny (- y (* 0.5 h)) maxy (+ y (* 0.5 h))))
+  )
+  (list minx miny maxx maxy)
+)
+
+;; 辅助: Liang-Barsky 线段与矩形包围盒精确求交
+(defun qj:seg-aabb-hit-p (p1 p2 box / x0 y0 dx dy t0 t1 ok minx miny maxx maxy p q r)
+  (setq minx (nth 0 box) miny (nth 1 box) maxx (nth 2 box) maxy (nth 3 box)
+        x0 (car p1) y0 (cadr p1) dx (- (car p2) x0) dy (- (cadr p2) y0)
+        t0 0.0 t1 1.0 ok T)
+  (foreach pq (list (list (- dx) (- x0 minx))
+                    (list dx       (- maxx x0))
+                    (list (- dy) (- y0 miny))
+                    (list dy       (- maxy y0)))
+    (if ok
+      (progn
+        (setq p (car pq) q (cadr pq))
+        (if (< (abs p) 1e-8)
+          (if (< q 0.0) (setq ok nil))
+          (progn
+            (setq r (/ q p))
+            (if (< p 0.0)
+              (if (> r t1) (setq ok nil) (if (> r t0) (setq t0 r)))
+              (if (< r t0) (setq ok nil) (if (< r t1) (setq t1 r)))
+            )
+          )
+        )
+      )
+    )
+  )
+  (and ok (<= t0 t1))
+)
+
+;; 辅助: 收集中心点半径 rad 内非自身/非临时高亮的图元碰撞箱与线段
+(defun qj:collect-obstacles-near (cx cy rad exclude-hdl / ss n i oe ed etype kv ohdl opar okind
+                                                         boxes segs p1 p2 sz tb att r pts k)
+  (setq boxes nil segs nil
+        ss (ssget "_C" (list (- cx rad) (- cy rad)) (list (+ cx rad) (+ cy rad))))
+  (if ss
+    (progn
+      (setq n (sslength ss) i 0)
+      (while (< i n)
+        (setq oe    (ssname ss i)
+              ed    (entget oe)
+              etype (cdr (assoc 0 ed))
+              kv    (qj:read-kv oe)
+              ohdl  (strcase (qj:ent-handle oe))
+              opar  (strcase (qj:assoc-get "PARENT" kv ""))
+              okind (qj:assoc-get "KIND" kv ""))
+        (if (and (/= ohdl exclude-hdl)
+                 (/= opar exclude-hdl)
+                 (not (member okind '("TRACE_GFX" "VIA_TMP" "PREVIEW_GFX"))))
+          (cond
+            ((member etype '("TEXT" "MTEXT"))
+             (setq p1  (cdr (assoc 10 ed))
+                   r   (if (assoc 40 ed) (cdr (assoc 40 ed)) *QJ-TXT-H*)
+                   sz  (qj:est-text-size (if (assoc 1 ed) (cdr (assoc 1 ed)) "X") r)
+                   att (if (and (= etype "MTEXT") (assoc 71 ed)) (cdr (assoc 71 ed)) 1)
+                   tb  (qj:text-bbox p1 (car sz) (cadr sz) att)
+                   boxes (cons tb boxes)))
+            ((= etype "CIRCLE")
+             (setq p1 (cdr (assoc 10 ed)) r (cdr (assoc 40 ed)))
+             (setq boxes (cons (list (- (car p1) r) (- (cadr p1) r) (+ (car p1) r) (+ (cadr p1) r)) boxes)))
+            ((= etype "LINE")
+             (setq p1 (qj:pt2d (cdr (assoc 10 ed)))
+                   p2 (qj:pt2d (cdr (assoc 11 ed))))
+             (setq segs (cons (list p1 p2) segs)))
+            ((= etype "LWPOLYLINE")
+             (setq pts (qj:get-ent-pts oe) k 0)
+             (while (< k (1- (length pts)))
+               (setq segs (cons (list (nth k pts) (nth (1+ k) pts)) segs))
+               (setq k (1+ k))
+             )
+             (if (and (>= (length pts) 3) (= 1 (logand 1 (if (assoc 70 ed) (cdr (assoc 70 ed)) 0))))
+               (setq segs (cons (list (last pts) (car pts)) segs))
+             ))
+            ((= etype "INSERT")
+             (setq p1 (cdr (assoc 10 ed))
+                   r  (* 0.6 *QJ-SCALE*))
+             (setq boxes (cons (list (- (car p1) r) (- (cadr p1) r) (+ (car p1) r) (+ (cadr p1) r)) boxes)))
+          )
+        )
+        (setq i (1+ i))
+      )
+    )
+  )
+  (list boxes segs)
+)
+
+;; 辅助: 计算候选标注框与障碍物的遮挡惩罚值 (0.0 表示零遮挡)
+(defun qj:label-collision-score (box obs pad / pbox ox oy pen b)
+  (setq pbox (list (- (nth 0 box) pad) (- (nth 1 box) pad) (+ (nth 2 box) pad) (+ (nth 3 box) pad))
+        pen  0.0)
+  (foreach b (car obs)
+    (setq ox (max 0.0 (- (min (nth 2 pbox) (nth 2 b)) (max (nth 0 pbox) (nth 0 b))))
+          oy (max 0.0 (- (min (nth 3 pbox) (nth 3 b)) (max (nth 1 pbox) (nth 1 b)))))
+    (if (and (> ox 0.0) (> oy 0.0))
+      (setq pen (+ pen (* ox oy)))
+    )
+  )
+  (foreach sg (cadr obs)
+    (if (qj:seg-aabb-hit-p (car sg) (cadr sg) pbox)
+      (setq pen (+ pen 1000000.0))
+    )
+  )
+  pen
+)
+
+;; 辅助: 从候选位置列表 ((lpt att) ...) 中选出零遮挡或碰撞最小的标注位
+(defun qj:pick-best-label-pos (cands txt th exclude-hdl / sz minx miny maxx maxy p cx cy rad obs best-cand best-sc c box sc)
+  (setq sz (qj:est-text-size txt th)
+        minx 1e18 miny 1e18 maxx -1e18 maxy -1e18)
+  (foreach c cands
+    (setq p (car c))
+    (if (< (car p) minx) (setq minx (car p)))
+    (if (< (cadr p) miny) (setq miny (cadr p)))
+    (if (> (car p) maxx) (setq maxx (car p)))
+    (if (> (cadr p) maxy) (setq maxy (cadr p)))
+  )
+  (setq cx (* 0.5 (+ minx maxx))
+        cy (* 0.5 (+ miny maxy))
+        rad (+ (max (- maxx cx) (- maxy cy)) (car sz) (cadr sz) (* 2.0 th))
+        obs (qj:collect-obstacles-near cx cy rad exclude-hdl)
+        best-cand (car cands) best-sc 1e18)
+  (foreach c cands
+    (if (> best-sc 0.0)
+      (progn
+        (setq box (qj:text-bbox (car c) (car sz) (cadr sz) (cadr c))
+              sc  (qj:label-collision-score box obs (* 0.18 th)))
+        (if (< sc best-sc)
+          (setq best-sc sc best-cand c)
+        )
+      )
+    )
+  )
+  best-cand
+)
+
+;; 辅助: 为块状实体(设备/井/节点)生成 8 方位 + 外扩避让标注并绘制
+(defun qj:place-box-label-smart (cx cy hw hd txt th layer col kv exclude-hdl / off1 off2 cands best)
+  (setq off1 (* *QJ-LAB-OFF* th)
+        off2 (* 1.9 *QJ-LAB-OFF* th)
+        cands (list
+                (list (list cx (+ cy hd off1)) 8)
+                (list (list cx (- cy hd off1)) 2)
+                (list (list (+ cx hw off1) cy) 4)
+                (list (list (- cx hw off1) cy) 6)
+                (list (list (+ cx hw off1) (+ cy hd off1)) 7)
+                (list (list (- cx hw off1) (+ cy hd off1)) 9)
+                (list (list (+ cx hw off1) (- cy hd off1)) 1)
+                (list (list (- cx hw off1) (- cy hd off1)) 3)
+                (list (list cx (+ cy hd off2)) 8)
+                (list (list cx (- cy hd off2)) 2)
+                (list (list (+ cx hw off2) cy) 4)
+                (list (list (- cx hw off2) cy) 6)))
+  (setq best (qj:pick-best-label-pos cands txt th exclude-hdl))
+  (qj:draw-mtext (car best) txt th 0.0 layer col (cadr best) kv)
+)
+
+;; 辅助: 组装设备标注文字 (含设备中文名称)
+(defun qj:format-eq-label (tag name / t1 t2)
+  (setq t1 (qj:trim tag) t2 (qj:trim name))
+  (if (and (/= t2 "") (/= (strcase t2) (strcase t1)))
+    (strcat t1 "\\P" t2)
+    t1
+  )
+)
+
 ;; 辅助: 计算候选标注点距其它桥架/电缆沟外轮廓的最小净距 (用于交叉口标注防碰撞自动翻侧!)
 (defun qj:label-min-clearance (pt exclude-hdl ss / best n j oe okv okind ohdl opts opn ow k proj d)
   (setq best 1e18)
@@ -3370,16 +3571,15 @@
 )
 
 ;; 绘制单条路由实体(桥架/电缆沟/埋管)的侧旁防遮挡标注
-;; 桥架/电缆沟在十字交叉、T接三通或拐弯产生分段时，每个有效分段均独立标注，并自动避让碰撞侧!
+;; 桥架/电缆沟在十字交叉、T接三通或拐弯产生分段时，每个有效分段均独立标注，并自动避让碰撞侧及底图!
 (defun qj:make-route-label (ent / kv kind rid hdl pts n i best-i best-d d p1 p2 mid ang n-up off-d lpt lpt2
                                   c1 c2 att ss txt sys tt w h el1 el2 mat dn cnt lay th
-                                  spans min-span drawn-cnt sp best-sp)
+                                  spans min-span drawn-cnt sp best-sp dv p-up p-dn best-cand)
   (setq kv (qj:read-kv ent) kind (qj:assoc-get "KIND" kv "")
         rid (qj:assoc-get "ID" kv "") hdl (strcase (qj:ent-handle ent)))
   (cond
     ((member kind '("TRAY" "TRENCH"))
      (setq spans    (qj:corridor-label-spans ent)
-           ss       (qj:ssget-curtab (list '(0 . "LWPOLYLINE,LINE") (list -3 (list *QJ-APP*))))
            sys      (qj:assoc-get "SYS" kv (if (= kind "TRAY") "P" "ALL"))
            tt       (qj:assoc-get "TTYPE" kv "CT")
            w        (qj:parse-real (qj:assoc-get "W" kv (if (= kind "TRAY") "300" "600")) 300.0)
@@ -3388,60 +3588,59 @@
            off-d    (+ (* 0.5 w) (* *QJ-LAB-OFF* th))
            min-span (max 1200.0 (* 4.5 th))
            drawn-cnt 0 best-sp nil)
+     (setq txt (if (= kind "TRAY")
+                 (strcat (if (/= rid "") (strcat rid " ") "") sys "-" tt "-" (qj:fmt w 0) "x" h
+                         " EL")
+                 (strcat (if (/= rid "") (strcat rid " ") "") "电缆沟 " (qj:fmt w 0) "x" h
+                         " EL")))
      (foreach sp spans
        (if (or (null best-sp) (> (nth 2 sp) (nth 2 best-sp))) (setq best-sp sp))
        (if (>= (nth 2 sp) min-span)
          (progn
            (setq p1 (nth 0 sp) p2 (nth 1 sp) el1 (nth 3 sp) el2 (nth 4 sp)
                  mid (list (* 0.5 (+ (car p1) (car p2))) (* 0.5 (+ (cadr p1) (cadr p2))))
+                 dv  (qj:vscale (qj:vsub p2 p1) 0.22)
                  ang (angle p1 p2) n-up (qj:upright-normal ang)
-                 lpt (qj:vadd mid (qj:vscale n-up off-d))
-                 att 8
-                 c1  (qj:label-min-clearance lpt hdl ss))
-           (if (< c1 (* 0.85 th))
-             (progn
-               (setq lpt2 (qj:vsub mid (qj:vscale n-up off-d))
-                     c2   (qj:label-min-clearance lpt2 hdl ss))
-               (if (> c2 (+ c1 20.0)) (setq lpt lpt2 att 2))
-             )
-           )
-           (setq txt (if (= kind "TRAY")
-                       (strcat (if (/= rid "") (strcat rid " ") "") sys "-" tt "-" (qj:fmt w 0) "x" h
-                               " EL" (qj:fmt-el el1)
-                               (if (> (abs (- el1 el2)) 0.01) (strcat "->" (qj:fmt-el el2)) ""))
-                       (strcat (if (/= rid "") (strcat rid " ") "") "电缆沟 " (qj:fmt w 0) "x" h
-                               " EL" (qj:fmt-el el1)
-                               (if (> (abs (- el1 el2)) 0.01) (strcat "->" (qj:fmt-el el2)) ""))))
-           (qj:draw-mtext lpt txt th ang "QJ_ANNO" (if (= kind "TRAY") (qj:sys-color sys) 32) att
+                 p-up (qj:vscale n-up off-d)
+                 txt (strcat (if (= kind "TRAY")
+                               (strcat (if (/= rid "") (strcat rid " ") "") sys "-" tt "-" (qj:fmt w 0) "x" h)
+                               (strcat (if (/= rid "") (strcat rid " ") "") "电缆沟 " (qj:fmt w 0) "x" h))
+                             " EL" (qj:fmt-el el1)
+                             (if (> (abs (- el1 el2)) 0.01) (strcat "->" (qj:fmt-el el2)) ""))
+                 best-cand (qj:pick-best-label-pos
+                             (list (list (qj:vadd mid p-up) 8)
+                                   (list (qj:vsub mid p-up) 2)
+                                   (list (qj:vadd (qj:vadd mid dv) p-up) 8)
+                                   (list (qj:vadd (qj:vsub mid dv) p-up) 8)
+                                   (list (qj:vsub (qj:vadd mid dv) p-up) 2)
+                                   (list (qj:vsub (qj:vsub mid dv) p-up) 2))
+                             txt th hdl))
+           (qj:draw-mtext (car best-cand) txt th ang "QJ_ANNO" (if (= kind "TRAY") (qj:sys-color sys) 32) (cadr best-cand)
                           (list (cons "KIND" "LABEL") (cons "PARENT" hdl) (cons "RID" rid)))
            (setq drawn-cnt (1+ drawn-cnt))
          )
        )
      )
-     ;; 若整条桥架/沟很短(无 >=min-span 分段)，仍保留最长段 1 个标注 (同样防撞翻侧)
+     ;; 若整条桥架/沟很短(无 >=min-span 分段)，仍保留最长段 1 个标注 (同样防撞翻侧/滑移)
      (if (and (= drawn-cnt 0) best-sp)
        (progn
          (setq p1 (nth 0 best-sp) p2 (nth 1 best-sp) el1 (nth 3 best-sp) el2 (nth 4 best-sp)
                mid (list (* 0.5 (+ (car p1) (car p2))) (* 0.5 (+ (cadr p1) (cadr p2))))
+               dv  (qj:vscale (qj:vsub p2 p1) 0.22)
                ang (angle p1 p2) n-up (qj:upright-normal ang)
-               lpt (qj:vadd mid (qj:vscale n-up off-d))
-               att 8
-               c1  (qj:label-min-clearance lpt hdl ss))
-         (if (< c1 (* 0.85 th))
-           (progn
-             (setq lpt2 (qj:vsub mid (qj:vscale n-up off-d))
-                   c2   (qj:label-min-clearance lpt2 hdl ss))
-             (if (> c2 (+ c1 20.0)) (setq lpt lpt2 att 2))
-           )
-         )
-         (setq txt (if (= kind "TRAY")
-                     (strcat (if (/= rid "") (strcat rid " ") "") sys "-" tt "-" (qj:fmt w 0) "x" h
-                             " EL" (qj:fmt-el el1)
-                             (if (> (abs (- el1 el2)) 0.01) (strcat "->" (qj:fmt-el el2)) ""))
-                     (strcat (if (/= rid "") (strcat rid " ") "") "电缆沟 " (qj:fmt w 0) "x" h
-                             " EL" (qj:fmt-el el1)
-                             (if (> (abs (- el1 el2)) 0.01) (strcat "->" (qj:fmt-el el2)) ""))))
-         (qj:draw-mtext lpt txt th ang "QJ_ANNO" (if (= kind "TRAY") (qj:sys-color sys) 32) att
+               p-up (qj:vscale n-up off-d)
+               txt (strcat (if (= kind "TRAY")
+                             (strcat (if (/= rid "") (strcat rid " ") "") sys "-" tt "-" (qj:fmt w 0) "x" h)
+                             (strcat (if (/= rid "") (strcat rid " ") "") "电缆沟 " (qj:fmt w 0) "x" h))
+                           " EL" (qj:fmt-el el1)
+                           (if (> (abs (- el1 el2)) 0.01) (strcat "->" (qj:fmt-el el2)) ""))
+               best-cand (qj:pick-best-label-pos
+                           (list (list (qj:vadd mid p-up) 8)
+                                 (list (qj:vsub mid p-up) 2)
+                                 (list (qj:vadd (qj:vadd mid dv) p-up) 8)
+                                 (list (qj:vsub (qj:vadd mid dv) p-up) 2))
+                           txt th hdl))
+         (qj:draw-mtext (car best-cand) txt th ang "QJ_ANNO" (if (= kind "TRAY") (qj:sys-color sys) 32) (cadr best-cand)
                         (list (cons "KIND" "LABEL") (cons "PARENT" hdl) (cons "RID" rid)))
        )
      ))
@@ -3459,6 +3658,7 @@
          (setq p1   (nth best-i pts)
                p2   (nth (1+ best-i) pts)
                mid  (list (* 0.5 (+ (car p1) (car p2))) (* 0.5 (+ (cadr p1) (cadr p2))))
+               dv   (qj:vscale (qj:vsub p2 p1) 0.22)
                ang  (angle p1 p2)
                n-up (qj:upright-normal ang)
                mat  (qj:assoc-get "MAT" kv "SC")
@@ -3469,12 +3669,18 @@
                el2  (qj:parse-real (qj:assoc-get "EL2" kv (qj:fmt el1 2)) el1)
                th   (* 0.85 *QJ-TXT-H*)
                off-d (+ (* 0.25 *QJ-SCALE*) (* *QJ-LAB-OFF* th))
-               lpt  (qj:vadd mid (qj:vscale n-up off-d))
+               p-up (qj:vscale n-up off-d)
                txt  (strcat (if (/= rid "") (strcat rid " ") "")
                             (if (> cnt 1) (strcat (itoa cnt) "x") "") mat dn "-" lay
                             " EL" (qj:fmt-el el1)
-                            (if (> (abs (- el1 el2)) 0.01) (strcat "->" (qj:fmt-el el2)) "")))
-         (qj:draw-mtext lpt txt th ang "QJ_ANNO" nil 8
+                            (if (> (abs (- el1 el2)) 0.01) (strcat "->" (qj:fmt-el el2)) ""))
+               best-cand (qj:pick-best-label-pos
+                           (list (list (qj:vadd mid p-up) 8)
+                                 (list (qj:vsub mid p-up) 2)
+                                 (list (qj:vadd (qj:vadd mid dv) p-up) 8)
+                                 (list (qj:vsub (qj:vadd mid dv) p-up) 2))
+                           txt th hdl))
+         (qj:draw-mtext (car best-cand) txt th ang "QJ_ANNO" nil (cadr best-cand)
                         (list (cons "KIND" "LABEL") (cons "PARENT" hdl) (cons "RID" rid)))
        )
      ))
@@ -3661,10 +3867,10 @@
       )
     )
   )
-  ;; 设备编号外移至设备外框上方净距处 (底中对齐 71=8，绝不压盖设备符号!)
-  (setq lpt (list cx (+ cy hd (* *QJ-LAB-OFF* *QJ-TXT-H*))))
-  (qj:draw-mtext lpt tag *QJ-TXT-H* 0.0 "QJ_ANNO" col 8
-                 (list (cons "KIND" "EQ_LABEL") (cons "PARENT" (qj:ent-handle ent))))
+  ;; 设备编号+中文名称智能外移防遮挡标注 (8方位+外扩避让，绝不压盖设备符号或底图!)
+  (qj:place-box-label-smart cx cy hw hd (qj:format-eq-label tag name) *QJ-TXT-H* "QJ_ANNO" col
+                            (list (cons "KIND" "EQ_LABEL") (cons "PARENT" (qj:ent-handle ent)))
+                            (strcase (qj:ent-handle ent)))
   ent
 )
 
@@ -3694,11 +3900,11 @@
     T 0.0 "QJ_WELL" 8 gkv)
   (qj:draw-line (list (- cx ihw) (- cy ihl)) (list (+ cx ihw) (+ cy ihl)) "QJ_WELL" 8 gkv)
   (qj:draw-line (list (- cx ihw) (+ cy ihl)) (list (+ cx ihw) (- cy ihl)) "QJ_WELL" 8 gkv)
-  ;; 外侧上方标注，绝不压盖井体 (含标高显示)
-  (setq lpt (list cx (+ cy hl (* *QJ-LAB-OFF* *QJ-TXT-H*)))
-        lbl (strcat wid " (" (qj:fmt ww 0) "x" (qj:fmt wl 0) "x" (qj:fmt wh 0) ") EL" (qj:fmt-el el)))
-  (qj:draw-mtext lpt lbl (* 0.85 *QJ-TXT-H*) 0.0 "QJ_ANNO" 30 8
-                 (list (cons "KIND" "WELL_LABEL") (cons "PARENT" (qj:ent-handle ent)) (cons "RID" wid)))
+  ;; 外侧8方位防遮挡标注，绝不压盖井体或底图 (含标高显示)
+  (setq lbl (strcat wid " (" (qj:fmt ww 0) "x" (qj:fmt wl 0) "x" (qj:fmt wh 0) ") EL" (qj:fmt-el el)))
+  (qj:place-box-label-smart cx cy hw hl lbl (* 0.85 *QJ-TXT-H*) "QJ_ANNO" 30
+                            (list (cons "KIND" "WELL_LABEL") (cons "PARENT" (qj:ent-handle ent)) (cons "RID" wid))
+                            (strcase (qj:ent-handle ent)))
   ent
 )
 
@@ -3746,9 +3952,9 @@
      (setq ent (qj:draw-circle pt (* 0.7 r) "QJ_NODE" 5 kv))
      (setq lbl (strcat "JB:" (if (/= portal "") portal nid))))
   )
-  (setq lpt (list (car pt) (+ (cadr pt) r (* *QJ-LAB-OFF* *QJ-TXT-H*))))
-  (qj:draw-mtext lpt lbl (* 0.8 *QJ-TXT-H*) 0.0 "QJ_ANNO" 6 8
-                 (list (cons "KIND" "NODE_LABEL") (cons "PARENT" (qj:ent-handle ent))))
+  (qj:place-box-label-smart (car pt) (cadr pt) r r lbl (* 0.8 *QJ-TXT-H*) "QJ_ANNO" 6
+                            (list (cons "KIND" "NODE_LABEL") (cons "PARENT" (qj:ent-handle ent)))
+                            (strcase (qj:ent-handle ent)))
   ent
 )
 
@@ -5667,13 +5873,50 @@
   m-ent
 )
 
+;; 辅助: 兼容经典 AutoLISP 的子串查找 (返回 0-based 索引或 nil)
+(defun qj:str-find (pat str / plen slen i res)
+  (setq plen (strlen pat) slen (strlen str) i 1 res nil)
+  (while (and (null res) (<= (+ i plen -1) slen))
+    (if (= (substr str i plen) pat) (setq res (1- i)))
+    (setq i (1+ i))
+  )
+  res
+)
+
+;; 辅助: 解析埋管扩容命令行输入 ("50" / "DN65" / "2x50" / ""回车采用建议 / "S"跳过)
+(defun qj:parse-pipe-upgrade-input (raw rec-cnt rec-dn / s x-pos c-str d-str c-val d-val)
+  (setq s (strcase (qj:trim raw)))
+  (cond
+    ((= s "") (list rec-cnt rec-dn))
+    ((or (= s "S") (= s "SKIP") (= s "N")) nil)
+    (T
+     (if (= (substr s 1 2) "DN") (setq s (substr s 3)))
+     (setq x-pos (qj:str-find "X" s))
+     (if x-pos
+       (progn
+         (setq c-str (substr s 1 x-pos)
+               d-str (substr s (+ x-pos 2)))
+         (if (= (substr d-str 1 2) "DN") (setq d-str (substr d-str 3)))
+         (setq c-val (qj:parse-int c-str 0)
+               d-val (qj:parse-real d-str 0.0))
+         (if (and (> c-val 0) (> d-val 0.0)) (list c-val d-val) nil)
+       )
+       (progn
+         (setq d-val (qj:parse-real s 0.0))
+         (if (> d-val 0.0) (list rec-cnt d-val) nil)
+       )
+     ))
+  )
+)
+
 ;; 局部智能分段扩容 + 整根统一扩容核心 (与 qj:calc-tray-fills 100% 同源 + 电力埋管 N+1 孔数扩容)
-(defun qj:do-auto-upgrade-ex (mode / scene fills pfills up-t up-p up-ents trays
-                                     f ent kv pts tid sys cur-w cur-h el1 el2 zone align bmode lyr
-                                     tray-it prof sp span-recs cur-sp tw th prev-sp merged-spans
-                                     new-ents new-ids idx sub-pts sub-e1 sub-e2 nid nkv nent
-                                     w-tol c-ents ce ckv rids new-rids c-pts hit-id seg-idx p0 p1 tf spt inside-p proj
-                                     p new-dn cur-dn cur-cnt new-cnt new-kv)
+;; pipe-mode = "Auto" (自动升档) / "Confirm" (逐段命令行确认) / "Skip" (跳过埋管)
+(defun qj:do-auto-upgrade-ex (mode pipe-mode / scene fills pfills up-t up-p up-ents trays
+                                               f ent kv pts tid sys cur-w cur-h el1 el2 zone align bmode lyr
+                                               tray-it prof sp span-recs cur-sp tw th prev-sp merged-spans
+                                               new-ents new-ids idx sub-pts sub-e1 sub-e2 nid nkv nent
+                                               w-tol c-ents ce ckv rids new-rids c-pts hit-id seg-idx p0 p1 tf spt inside-p proj
+                                               p new-dn cur-dn cur-cnt new-cnt new-kv u-raw u-res)
   (setq scene  (qj:scan-scene)
         fills  (qj:calc-tray-fills scene)
         pfills (qj:calc-pipe-fills scene)
@@ -5832,26 +6075,44 @@
       )
     )
   )
-  (foreach p pfills
-    (if (member (nth 13 p) '("OVER_CNT" "OVER_FILL" "OVER_DIA"))
-      (progn
-        (setq ent     (nth 1 p)
-              kv      (qj:read-kv ent)
-              rec     (nth 14 p)
-              new-dn  (car rec)
-              cur-dn  (qj:parse-real (qj:assoc-get "DN" kv "50") 50.0)
-              cur-cnt (max 1 (qj:parse-int (qj:assoc-get "CNT" kv "1") 1))
-              new-cnt (nth 17 p))
-        (if (or (> new-cnt cur-cnt) (> new-dn cur-dn))
-          (progn
-            (setq new-kv (qj:assoc-set "DN" (qj:fmt (max new-dn cur-dn) 0)
-                           (qj:assoc-set "CNT" (itoa (max new-cnt cur-cnt)) kv)))
-            (qj:write-kv ent new-kv)
-            (setq up-ents (cons ent up-ents) up-p (1+ up-p))
-            (princ (strcat "\n  [埋管扩容升档] " (nth 0 p) ": "
-                           (itoa cur-cnt) "xDN" (qj:fmt cur-dn 0) " (占" (itoa (nth 15 p)) "孔/空" (itoa (nth 16 p)) "孔) -> "
-                           (itoa (max new-cnt cur-cnt)) "xDN" (qj:fmt (max new-dn cur-dn) 0)
-                           (if (> new-cnt cur-cnt) " (含N+1备用1根)" "")))
+  (if (/= pipe-mode "Skip")
+    (foreach p pfills
+      (if (member (nth 13 p) '("OVER_CNT" "OVER_FILL" "OVER_DIA"))
+        (progn
+          (setq ent     (nth 1 p)
+                kv      (qj:read-kv ent)
+                rec     (nth 14 p)
+                cur-dn  (qj:parse-real (qj:assoc-get "DN" kv "50") 50.0)
+                cur-cnt (max 1 (qj:parse-int (qj:assoc-get "CNT" kv "1") 1))
+                new-dn  (max (car rec) cur-dn)
+                new-cnt (max (nth 17 p) cur-cnt))
+          (if (or (> new-cnt cur-cnt) (> new-dn cur-dn))
+            (progn
+              (if (= pipe-mode "Confirm")
+                (progn
+                  (princ (strcat "\n  [埋管超载] " (nth 0 p) ": 当前 " (itoa cur-cnt) "xDN" (qj:fmt cur-dn 0)
+                                 " (占" (itoa (nth 15 p)) "孔/空" (itoa (nth 16 p)) "孔, 穿管率 " (qj:fmt (nth 6 p) 1) "%) -> 建议 "
+                                 (itoa new-cnt) "xDN" (qj:fmt new-dn 0)))
+                  (setq u-raw (getstring T (strcat "\n  输入新管径或 根数x管径 [回车采用 " (itoa new-cnt) "xDN" (qj:fmt new-dn 0) " / S跳过]: "))
+                        u-res (qj:parse-pipe-upgrade-input u-raw new-cnt new-dn))
+                )
+                (setq u-res (list new-cnt new-dn))
+              )
+              (if u-res
+                (progn
+                  (setq new-cnt (car u-res) new-dn (cadr u-res)
+                        new-kv  (qj:assoc-set "DN" (qj:fmt new-dn 0)
+                                  (qj:assoc-set "CNT" (itoa new-cnt) kv)))
+                  (qj:write-kv ent new-kv)
+                  (setq up-ents (cons ent up-ents) up-p (1+ up-p))
+                  (princ (strcat "\n  [埋管扩容升档] " (nth 0 p) ": "
+                                 (itoa cur-cnt) "xDN" (qj:fmt cur-dn 0) " -> "
+                                 (itoa new-cnt) "xDN" (qj:fmt new-dn 0)
+                                 (if (> new-cnt cur-cnt) " (含N+1备用1根)" "")))
+                )
+                (princ (strcat "\n  [已跳过] " (nth 0 p)))
+              )
+            )
           )
         )
       )
@@ -5867,7 +6128,32 @@
 )
 
 (defun qj:do-auto-upgrade ()
-  (qj:do-auto-upgrade-ex "Local")
+  (qj:do-auto-upgrade-ex "Local" "Auto")
+)
+
+;; 体检/热力看板通用交互式扩容提示 (支持局部打断/整根 + 埋管自动/逐段确认)
+(defun qj:prompt-upgrade-if-needed (over-t over-p / opt p-opt)
+  (if (> (+ over-t over-p) 0)
+    (progn
+      (initget "Local Whole No")
+      (setq opt (getkword (strcat "\n检测到 " (itoa (+ over-t over-p))
+                                  " 段超载路由，是否立即一键扩容/升档 [局部打断扩容(L)/整根统一扩容(W)/否(N)] <N>: ")))
+      (if (member opt '("Local" "Whole"))
+        (progn
+          (if (> over-p 0)
+            (progn
+              (initget "Auto Confirm Skip")
+              (setq p-opt (getkword "\n检测到超载埋管，埋管如何处理 [自动按建议升档(A)/逐段命令行确认管径(C)/跳过埋管(S)] <A>: "))
+              (if (null p-opt) (setq p-opt "Auto"))
+            )
+            (setq p-opt "Auto")
+          )
+          (qj:delete-by-kind "TRACE_GFX")
+          (qj:do-auto-upgrade-ex opt p-opt)
+        )
+      )
+    )
+  )
 )
 
 ;; 辅助: 2D 点表序列化为 JSON 数组 [[x1,y1],[x2,y2]]
@@ -7199,11 +7485,10 @@
                          (cons "ZONE" *QJ-EQ-ZONE*)))
           (qj:write-kv e kv)
           (if ctr
-            (progn
-              (setq lpt (list (car ctr) (+ (cadr ctr) (* 0.5 bd) (* *QJ-LAB-OFF* *QJ-TXT-H*))))
-              (qj:draw-mtext lpt (strcat "[" *QJ-EQ-TAG* "]") (* 0.9 *QJ-TXT-H*) 0.0 "QJ_ANNO" 2 8
-                             (list (cons "KIND" "EQ_LABEL") (cons "PARENT" (qj:ent-handle e))))
-            )
+            (qj:place-box-label-smart (car ctr) (cadr ctr) (* 0.5 bw) (* 0.5 bd)
+                                      (qj:format-eq-label *QJ-EQ-TAG* *QJ-EQ-NAME*) (* 0.9 *QJ-TXT-H*) "QJ_ANNO" 2
+                                      (list (cons "KIND" "EQ_LABEL") (cons "PARENT" (qj:ent-handle e)))
+                                      (strcase (qj:ent-handle e)))
           )
           (princ (strcat "\n[QJBIND] 已无损绑定设备 [" *QJ-EQ-TAG* "] (外框 " (qj:fmt bw 0) "x" (qj:fmt bd 0) "mm, EL" (qj:fmt-el *QJ-EQ-EL*) ")。"))
         )
@@ -7279,41 +7564,124 @@
   best-v
 )
 
-;; 10.16 QJLINK — 连续极速自动敷设电缆 (一次建图连多条！回车沿用上次起点放射配电，按S换电缆型号，支持B框选!)
-(defun c:QJLINK (/ scene base-graph graph loop first-run last-ftag ftag ttag via-p via-v res ok-cnt dlg-ok)
+;; 辅助: 连续点选多个必经节点 (支持 U 撤销上一点，回车结束选点，并在 QJ_CHECK 层绘制 V1/V2 临时标记)
+(defun qj:pick-multi-via ( / pts p idx looping)
+  (qj:delete-by-kind "VIA_TMP")
+  (setq pts nil looping T)
+  (while looping
+    (setq idx (1+ (length pts)))
+    (initget "Undo Clear")
+    (setq p (getpoint (strcat "\n请点选第 " (itoa idx) " 个必经节点/桥架/沟/管 [撤销(U)/清空(C)] <回车结束选点>: ")))
+    (cond
+      ((= p "Undo")
+       (if pts
+         (progn
+           (setq pts (reverse (cdr (reverse pts))))
+           (qj:delete-by-kind "VIA_TMP")
+           (setq idx 1)
+           (foreach pt pts
+             (qj:draw-circle pt (* 1.1 *QJ-SCALE*) "QJ_CHECK" 2 (list (cons "KIND" "VIA_TMP")))
+             (qj:draw-mtext (list (+ (car pt) (* 1.3 *QJ-SCALE*)) (+ (cadr pt) (* 1.3 *QJ-SCALE*)))
+                            (strcat "V" (itoa idx)) (* 0.85 *QJ-TXT-H*) 0.0 "QJ_CHECK" 2 1
+                            (list (cons "KIND" "VIA_TMP")))
+             (setq idx (1+ idx))
+           )
+         )
+         (princ "\n  [提示] 尚未点选必经节点。")
+       ))
+      ((= p "Clear")
+       (setq pts nil)
+       (qj:delete-by-kind "VIA_TMP")
+       (princ "\n  [提示] 已清空本轮必经节点。"))
+      ((listp p)
+       (setq p (qj:pt2d p) pts (append pts (list p)))
+       (qj:draw-circle p (* 1.1 *QJ-SCALE*) "QJ_CHECK" 2 (list (cons "KIND" "VIA_TMP")))
+       (qj:draw-mtext (list (+ (car p) (* 1.3 *QJ-SCALE*)) (+ (cadr p) (* 1.3 *QJ-SCALE*)))
+                      (strcat "V" (itoa (length pts))) (* 0.85 *QJ-TXT-H*) 0.0 "QJ_CHECK" 2 1
+                      (list (cons "KIND" "VIA_TMP")))
+       (princ (strcat "  -> 已记录必经点 V" (itoa (length pts)) " (继续点选或回车结束)")))
+      (T (setq looping nil))
+    )
+  )
+  pts
+)
+
+;; 10.16 QJLINK — 连续极速自动敷设电缆 (支持框选容错、多点必经节点且连续连线沿用!)
+(defun c:QJLINK (/ scene base-graph graph via-graph loop first-run last-ftag ftag ttag
+                   session-via-pts via-picked-p via-v res ok-cnt dlg-ok)
   (qj:begin-tx)
   (qj:init-env)
   (setq scene (qj:scan-scene))
   (if (< (length (qj:assoc-get "EQS" scene nil)) 2)
     (princ "\n[提示] 图纸中至少需要 2 台电气设备 (请先运行 QJEQ 或 QJBIND)。")
     (progn
-      (princ "\n[QJLINK] 正在构建 2.5D 拓扑图 (一次建图，支持连续多回路极速敷设)...")
+      (princ "\n[QJLINK] 正在构建 2.5D 拓扑图 (一次建图，支持连续多回路与多必经点极速敷设)...")
       (setq base-graph (qj:build-graph scene)
+            via-graph  base-graph
+            session-via-pts nil via-picked-p nil via-v nil
             loop T first-run T last-ftag nil ok-cnt 0)
       (while loop
         (setq ftag
           (qj:pick-eq-tag
             (if last-ftag
-              (strcat "\n请点选【起点】设备 [框选(B)/改规格(S)/结束(X)] <回车沿用 " last-ftag ">: ")
-              "\n请点选【起点】电气设备 [框选(B)/改规格(S)] <回车退出>: ")
+              (strcat "\n请点选【起点】设备 [框选(B)/改规格(S)/选必经点(V)/结束(X)] <回车沿用 " last-ftag ">: ")
+              "\n请点选【起点】电气设备 [框选(B)/改规格(S)/选必经点(V)] <回车退出>: ")
             scene
-            (if last-ftag "Settings Exit" "Settings")))
+            (if last-ftag "Settings Via Exit" "Settings Via")))
         (cond
           ((= ftag "Exit") (setq loop nil))
           ((= ftag "Settings")
            (if (qj:dlg-link (if last-ftag last-ftag "起点") "终点")
-             (setq first-run nil)
+             (progn
+               (setq first-run nil)
+               (if (not *QJ-CAB-VIA*)
+                 (progn
+                   (setq session-via-pts nil via-picked-p nil via-v nil via-graph base-graph)
+                   (qj:delete-by-kind "VIA_TMP")
+                 )
+               )
+             )
            ))
+          ((= ftag "Via")
+           (setq *QJ-CAB-VIA* T
+                 session-via-pts (qj:pick-multi-via)
+                 via-picked-p T)
+           (if session-via-pts
+             (setq via-graph (qj:build-graph-ex scene session-via-pts)
+                   via-v     (mapcar (function (lambda (vp) (qj:nearest-graph-v (nth 0 via-graph) vp (nth 4 via-graph)))) session-via-pts))
+             (setq via-graph base-graph via-v nil)
+           )
+           (princ (strcat "\n[必经节点] 本次连续敷设共设定 " (itoa (length session-via-pts)) " 个必经点。")))
           ((and (null ftag) (null last-ftag)) (setq loop nil))
           (T
            (if (null ftag) (setq ftag last-ftag))
            (setq ttag
              (qj:pick-eq-tag
-               (strcat "\n已选起点 [" ftag "]，请点选【终点】设备 [框选(B)/改规格(S)] <回车退出>: ")
-               scene "Settings"))
+               (strcat "\n已选起点 [" ftag "]，请点选【终点】设备 [框选(B)/改规格(S)/选必经点(V)] <回车退出>: ")
+               scene "Settings Via"))
            (cond
              ((= ttag "Settings")
-              (if (qj:dlg-link ftag "终点") (setq first-run nil)))
+              (if (qj:dlg-link ftag "终点")
+                (progn
+                  (setq first-run nil)
+                  (if (not *QJ-CAB-VIA*)
+                    (progn
+                      (setq session-via-pts nil via-picked-p nil via-v nil via-graph base-graph)
+                      (qj:delete-by-kind "VIA_TMP")
+                    )
+                  )
+                )
+              ))
+             ((= ttag "Via")
+              (setq *QJ-CAB-VIA* T
+                    session-via-pts (qj:pick-multi-via)
+                    via-picked-p T)
+              (if session-via-pts
+                (setq via-graph (qj:build-graph-ex scene session-via-pts)
+                      via-v     (mapcar (function (lambda (vp) (qj:nearest-graph-v (nth 0 via-graph) vp (nth 4 via-graph)))) session-via-pts))
+                (setq via-graph base-graph via-v nil)
+              )
+              (princ (strcat "\n[必经节点] 本次连续敷设共设定 " (itoa (length session-via-pts)) " 个必经点。")))
              ((null ttag) (setq loop nil))
              ((= (strcase ftag) (strcase ttag))
               (princ "\n  [提示] 起点与终点不能为同一台设备，请重新点选。"))
@@ -7322,25 +7690,37 @@
               (if first-run
                 (progn
                   (setq dlg-ok (qj:dlg-link ftag ttag))
-                  (if dlg-ok (setq first-run nil))
+                  (if dlg-ok
+                    (progn
+                      (setq first-run nil)
+                      (if (not *QJ-CAB-VIA*)
+                        (progn
+                          (setq session-via-pts nil via-picked-p nil via-v nil via-graph base-graph)
+                          (qj:delete-by-kind "VIA_TMP")
+                        )
+                      )
+                    )
+                  )
                 )
                 (setq *QJ-CAB-ID* (qj:next-cable-id *QJ-CAB-SYS*))
               )
               (if dlg-ok
                 (progn
-                  (setq via-p nil via-v nil graph base-graph)
-                  (if *QJ-CAB-VIA*
+                  (if (and *QJ-CAB-VIA* (not via-picked-p))
                     (progn
-                      (setq via-p (getpoint "\n请在图上点选必经桥架/电缆沟/电缆井/埋管位置 <回车不指定>: "))
-                      (if via-p
-                        (setq graph (qj:build-graph-ex scene (list (qj:pt2d via-p)))
-                              via-v (list (qj:nearest-graph-v (nth 0 graph) via-p (nth 4 graph))))
+                      (setq session-via-pts (qj:pick-multi-via)
+                            via-picked-p T)
+                      (if session-via-pts
+                        (setq via-graph (qj:build-graph-ex scene session-via-pts)
+                              via-v     (mapcar (function (lambda (vp) (qj:nearest-graph-v (nth 0 via-graph) vp (nth 4 via-graph)))) session-via-pts))
+                        (setq via-graph base-graph via-v nil)
                       )
                     )
                   )
+                  (setq graph (if *QJ-CAB-VIA* via-graph base-graph))
                   (setq res (qj:route-and-draw-cable
                               graph *QJ-CAB-ID* ftag ttag *QJ-CAB-SYS* *QJ-CAB-SPEC*
-                              *QJ-CAB-N* *QJ-CAB-OD* via-v nil (not (null via-v))))
+                              *QJ-CAB-N* *QJ-CAB-OD* (if *QJ-CAB-VIA* via-v nil) nil (and *QJ-CAB-VIA* (not (null via-v)))))
                   (if res
                     (progn
                       (setq ok-cnt (1+ ok-cnt) last-ftag ftag)
@@ -7349,7 +7729,11 @@
                                      (if (qj:assoc-get "VDROP" res nil)
                                        (strcat " | ΔU=" (qj:fmt (qj:assoc-get "VDROP" res nil) 2) "%")
                                        "")
-                                     "  (直接回车沿用起点 " ftag " 继续连下一台，按S改型号，按X退出)"))
+                                     (if (and *QJ-CAB-VIA* via-v)
+                                       (strcat " | 必经=" (itoa (length via-v)) "点")
+                                       "")
+                                     " | 高亮=" (if *QJ-CAB-TRACE* "是" "否")
+                                     "  (回车沿用起点 " ftag " 继续，S改型号，V改必经点，X退出)"))
                       (if *QJ-CAB-TRACE* (qj:highlight-cable *QJ-CAB-ID*))
                     )
                   )
@@ -7358,6 +7742,7 @@
            ))
         )
       )
+      (qj:delete-by-kind "VIA_TMP")
       (if (> ok-cnt 0)
         (princ (strcat "\n[QJLINK 完成] 本次连续敷设成功 " (itoa ok-cnt) " 条电缆回路！"))
       )
@@ -7733,7 +8118,10 @@
                  " | 超载桥架=" (itoa ov-cnt) " | 超载埋管=" (itoa pov-cnt) " | 弯头超限=" (itoa bend-cnt)))
   (if (= (+ iso-cnt comp-cnt sys-split-cnt riser-cnt dup-cnt gap-cnt ov-cnt pov-cnt bend-cnt) 0)
     (princ "\n>> 全图 2.5D 拓扑与工程规范检查 100% 通过！")
-    (princ "\n>> 异常点已在 QJ_CHECK 层高亮标出；超载路由可运行 QJUPGRADE 一键扩容，清除标记请运行 QJCLEAN T。")
+    (progn
+      (princ "\n>> 异常点已在 QJ_CHECK 层高亮标出；清除标记请运行 QJCLEAN T。")
+      (qj:prompt-upgrade-if-needed ov-cnt pov-cnt)
+    )
   )
   (princ "\n=====================================================================")
   (qj:end-tx)
@@ -8169,9 +8557,10 @@
                                     (cons "W" (qj:fmt bw 0)) (cons "D" (qj:fmt bd 0))
                                     (cons "ZONE" *QJ-EQ-ZONE*)))
                  (qj:write-kv e new-kv)
-                 (setq lpt (list (car ctr) (+ (cadr ctr) (* 0.5 bd) (* *QJ-LAB-OFF* *QJ-TXT-H*))))
-                 (qj:draw-mtext lpt (strcat "[" *QJ-EQ-TAG* "]") (* 0.9 *QJ-TXT-H*) 0.0 "QJ_ANNO" 2 8
-                                (list (cons "KIND" "EQ_LABEL") (cons "PARENT" (qj:ent-handle e))))
+                 (qj:place-box-label-smart (car ctr) (cadr ctr) (* 0.5 bw) (* 0.5 bd)
+                                           (qj:format-eq-label *QJ-EQ-TAG* *QJ-EQ-NAME*) (* 0.9 *QJ-TXT-H*) "QJ_ANNO" 2
+                                           (list (cons "KIND" "EQ_LABEL") (cons "PARENT" (qj:ent-handle e)))
+                                           (strcase (qj:ent-handle e)))
                )
                (progn
                  (entdel e)
@@ -8425,9 +8814,17 @@
   (princ)
 )
 
-;; 10.28 QJTABLE — 绘制全中文 CAD 统计表 (含桥架/电缆沟/电缆井/埋管)
-(defun c:QJTABLE (/ scene cables trays trenchs wells pipes fills pfills rfills zmap ins-pt rows headers col-ws h
-                    kv spec-map it key prev len-m cnt rc feed zm zstr grand-len f-str fill-item rf vd-s)
+(defun qj:eq-tag-with-name (tag eq-name-map / nm)
+  (setq nm (qj:assoc-get (strcase (qj:trim tag)) eq-name-map ""))
+  (if (and (/= (qj:trim nm) "") (/= (strcase (qj:trim nm)) (strcase (qj:trim tag))))
+    (strcat tag "\\P(" nm ")")
+    tag
+  )
+)
+
+;; 10.28 QJTABLE — 绘制全中文 CAD 统计表 (含桥架/电缆沟/电缆井/埋管/设备中文名称)
+(defun c:QJTABLE (/ scene cables trays trenchs wells pipes eqs eq-name-map fills pfills rfills zmap ins-pt rows headers col-ws h
+                    kv spec-map it key prev len-m cnt rc feed zm zstr grand-len f-str fill-item rf vd-s ename)
   (qj:begin-tx)
   (qj:init-env)
   (if (qj:dlg-table)
@@ -8438,24 +8835,33 @@
             trenchs (qj:assoc-get "TRENCHS" scene nil)
             wells   (qj:assoc-get "WELLS" scene nil)
             pipes   (qj:assoc-get "PIPES" scene nil)
+            eqs     (qj:assoc-get "EQS" scene nil)
+            eq-name-map nil
             fills   (qj:calc-tray-fills scene)
             pfills  (qj:calc-pipe-fills scene)
             rfills  (qj:calc-riser-fills scene)
             zmap    (qj:calc-zone-mult-map scene)
             h       *QJ-TBL-H*)
+      (foreach it eqs
+        (setq kv (nth 2 it))
+        (setq eq-name-map (qj:assoc-set (strcase (qj:trim (qj:assoc-get "TAG" kv "")))
+                                        (qj:trim (qj:assoc-get "NAME" kv "")) eq-name-map))
+      )
       (setq ins-pt (getpoint "\n请点选 CAD 统计表左上角插入点: "))
       (if ins-pt
         (cond
           ((= *QJ-TBL-MODE* "DET")
-           (setq headers '("电缆编号" "起点" "终点" "系统" "电缆型号规格" "根数" "桥架(m)" "沟道(m)" "埋管(m)" "垂直(m)" "预留(m)" "单根(m)" "总长(m)" "压降ΔU%")
-                 col-ws  (list (* 11 h) (* 11 h) (* 11 h) (* 5 h) (* 24 h) (* 7 h) (* 8 h) (* 8 h) (* 8 h) (* 8 h) (* 8 h) (* 9 h) (* 9 h) (* 9 h))
+           (setq headers '("电缆编号" "起点(含中文名)" "终点(含中文名)" "系统" "电缆型号规格" "根数" "桥架(m)" "沟道(m)" "埋管(m)" "垂直(m)" "预留(m)" "单根(m)" "总长(m)" "压降ΔU%")
+                 col-ws  (list (* 11 h) (* 15 h) (* 15 h) (* 5 h) (* 24 h) (* 7 h) (* 8 h) (* 8 h) (* 8 h) (* 8 h) (* 8 h) (* 9 h) (* 9 h) (* 9 h))
                  rows nil grand-len 0.0)
            (foreach kv cables
              (setq grand-len (+ grand-len (qj:parse-real (qj:assoc-get "LTOTAL" kv "0") 0.0))
                    rc        (max 1 (qj:parse-int (qj:assoc-get "REPCNT" kv "1") 1))
                    feed      (strcase (qj:assoc-get "FEED" kv "RADIAL"))
                    vd-s      (qj:assoc-get "VDROP" kv ""))
-             (setq rows (cons (list (qj:assoc-get "CID" kv "") (qj:assoc-get "FROM" kv "") (qj:assoc-get "TO" kv "")
+             (setq rows (cons (list (qj:assoc-get "CID" kv "")
+                                    (qj:eq-tag-with-name (qj:assoc-get "FROM" kv "") eq-name-map)
+                                    (qj:eq-tag-with-name (qj:assoc-get "TO" kv "") eq-name-map)
                                     (qj:assoc-get "SYS" kv "") (qj:assoc-get "SPEC" kv "")
                                     (if (> rc 1)
                                       (strcat (qj:assoc-get "CNT" kv "1") (if (= feed "TRUNK") "(干)" (strcat "x" (itoa rc))))
@@ -8555,7 +8961,18 @@
                                     (strcat (qj:fmt len-m 2) " m")
                                     f-str) rows))
            )
-           (qj:draw-cad-table ins-pt "桥架、竖井桥架、电缆沟、电缆井与埋管工程量汇总表" headers col-ws (reverse rows) h))
+           (foreach it eqs
+             (setq kv (nth 2 it)
+                   key (qj:assoc-get "TAG" kv "")
+                   ename (qj:trim (qj:assoc-get "NAME" kv "")))
+             (setq rows (cons (list "设备"
+                                    (strcat key (if (/= ename "") (strcat " (" ename ")") ""))
+                                    (strcat (qj:assoc-get "EQTYPE" kv "AP") " / " (qj:assoc-get "ZONE" kv "1F")
+                                            " EL" (qj:fmt-el (qj:parse-real (qj:assoc-get "EL" kv "0.0") 0.0)))
+                                    "1 台"
+                                    (strcat (qj:assoc-get "ENTRY" kv "TOP") "进 / 预留" (qj:assoc-get "RESERVE" kv "1.5") "m")) rows))
+           )
+           (qj:draw-cad-table ins-pt "桥架、竖井桥架、电缆沟、电缆井、埋管及设备工程量汇总表" headers col-ws (reverse rows) h))
         )
       )
       (if *QJ-TBL-EXP* (qj:export-snapshot-scene scene))
@@ -8774,33 +9191,26 @@
   (princ (strcat "\n>> 热力统计: 桥架[安全=" (itoa ok-t) " 预警=" (itoa warn-t) " 超载=" (itoa over-t)
                  "] | 埋管[安全=" (itoa ok-p) " 预警/弯头=" (itoa warn-p) " 超载=" (itoa over-p) "]"))
   (princ "\n>> 热力图层位于 QJ_CHECK，随时可运行 QJCLEAN T 清除。")
-  (if (> (+ over-t over-p) 0)
-    (progn
-      (initget "Yes No")
-      (setq opt (getkword (strcat "\n检测到 " (itoa (+ over-t over-p)) " 段超载路由，是否立即一键自动扩容/升档 [是(Y)/否(N)] <N>: ")))
-      (if (= opt "Yes")
-        (progn
-          (qj:delete-by-kind "TRACE_GFX")
-          (qj:do-auto-upgrade)
-        )
-      )
-    )
-  )
+  (qj:prompt-upgrade-if-needed over-t over-p)
   (princ "\n========================================================================")
   (qj:end-tx)
   (princ)
 )
 
 ;; 10.33 QJUPGRADE — 一键自动扩容全部超载桥架并反推升档超载埋管管径 (支持局部打断扩容!)
-(defun c:QJUPGRADE (/ opt)
+(defun c:QJUPGRADE (/ opt p-opt)
   (qj:begin-tx)
   (qj:init-env)
   (initget "Local Whole")
-  (setq opt (getkword "\n选择扩容方式 [局部智能打断扩容(L)/整根统一扩容(W)] <L>: "))
+  (setq opt (getkword "\n选择桥架扩容方式 [局部智能打断扩容(L)/整根统一扩容(W)] <L>: "))
   (if (null opt) (setq opt "Local"))
+  (initget "Auto Confirm Skip")
+  (setq p-opt (getkword "\n选择超载埋管处理方式 [自动按建议升档(A)/逐段命令行确认管径(C)/跳过埋管(S)] <A>: "))
+  (if (null p-opt) (setq p-opt "Auto"))
   (qj:delete-by-kind "TRACE_GFX")
-  (princ (strcat "\n[QJUPGRADE] 正在扫描全图超载桥架与埋管 (" (if (= opt "Whole") "整根扩容" "局部打断扩容") ")..."))
-  (qj:do-auto-upgrade-ex opt)
+  (princ (strcat "\n[QJUPGRADE] 正在扫描全图超载桥架与埋管 (" (if (= opt "Whole") "整根扩容" "局部打断扩容")
+                 " / 埋管=" p-opt ")..."))
+  (qj:do-auto-upgrade-ex opt p-opt)
   (qj:end-tx)
   (princ)
 )
