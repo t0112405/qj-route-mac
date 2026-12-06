@@ -204,6 +204,38 @@
 (if (null *QJ-CAB-VIA*)     (setq *QJ-CAB-VIA*     nil))
 (if (null *QJ-CAB-TRACE*)   (setq *QJ-CAB-TRACE*   T))
 (if (null *QJ-CAB-KW*)      (setq *QJ-CAB-KW*      0.0))
+(if (null *QJ-CAB-VOLT*)    (setq *QJ-CAB-VOLT*    380.0))
+(if (null *QJ-CAB-PE*)      (setq *QJ-CAB-PE*      0.0))
+(if (null *QJ-CAB-KX*)      (setq *QJ-CAB-KX*      0.85))
+(if (null *QJ-CAB-PF*)      (setq *QJ-CAB-PF*      0.85))
+(if (null *QJ-CAB-IC*)      (setq *QJ-CAB-IC*      0.0))
+(if (null *QJ-CAB-IZ*)      (setq *QJ-CAB-IZ*      0.0))
+
+(setq *QJ-VOLT-LIST*
+  '((380.0   "380V (三相交流)")
+    (220.0   "220V (单相交流)")
+    (1000.0  "1000V (光伏直流)")
+    (10000.0 "10kV (高压交流)"))
+)
+
+;; 国标交联聚乙烯电缆参考载流量 (主芯截面mm2 铜芯空气/桥架A 直埋/穿管A)
+(setq *QJ-AMPACITY-TABLE*
+  '((1.5   19.0  17.0)
+    (2.5   26.0  23.0)
+    (4.0   35.0  30.0)
+    (6.0   46.0  39.0)
+    (10.0  63.0  52.0)
+    (16.0  85.0  69.0)
+    (25.0  112.0 89.0)
+    (35.0  138.0 108.0)
+    (50.0  168.0 129.0)
+    (70.0  213.0 160.0)
+    (95.0  258.0 192.0)
+    (120.0 299.0 220.0)
+    (150.0 344.0 249.0)
+    (185.0 392.0 281.0)
+    (240.0 461.0 324.0))
+)
 
 ;; 解析电缆型号的主芯数、截面积(mm2)与铝芯标记 -> (list cores sec is-al)
 (defun qj:parse-spec-cores-sec (spec / s u i n ch c-str s-str cores sec is-al x-pos)
@@ -239,37 +271,75 @@
   (list cores sec is-al)
 )
 
-;; 国标电压降计算 ΔU% (含导体电阻 R0*cosφ 与交流感抗 X0*sinφ，与伴生工作台算法 100% 一致)
-(defun qj:calc-vdrop-pct (spec sys len-m cnt kw / m cores sec is-al n-par rho r0 x0-km x0 pf sin-phi su u i-load du)
+;; 按型号查询参考载流量 (空气/桥架A, 直埋/穿管A)
+(defun qj:lookup-cable-ampacity (spec / m sec is-al k-al best it row)
+  (setq m (qj:parse-spec-cores-sec spec)
+        sec (nth 1 m) is-al (nth 2 m)
+        k-al (if is-al 0.78 1.0)
+        best (list 85.0 69.0))
+  (foreach it *QJ-AMPACITY-TABLE*
+    (if (<= (abs (- sec (car it))) 0.2)
+      (setq best (list (* k-al (cadr it)) (* k-al (caddr it))))
+    )
+  )
+  best
+)
+
+;; 计算功率 Pc = Pe * Kx 与计算电流 Ic -> (list pc ic)
+(defun qj:calc-load-current (volt pe kx pf / pc ic v pfv)
+  (setq pc  (* (max 0.0 pe) (max 0.0 kx))
+        v   (max 1.0 volt)
+        pfv (max 0.1 (min 1.0 pf)))
+  (cond
+    ((<= pc 0.0) (list 0.0 0.0))
+    ((<= (abs (- v 1000.0)) 50.0)
+     (list pc (/ (* pc 1000.0) v)))
+    ((<= (abs (- v 220.0)) 20.0)
+     (list pc (/ (* pc 1000.0) (* v pfv))))
+    (T
+     (list pc (/ (* pc 1000.0) (* 1.7320508 v pfv))))
+  )
+)
+
+;; 国标电压降计算 ΔU% (支持自定义电压等级与功率因数，含 R0*cosφ + X0*sinφ)
+(defun qj:calc-vdrop-pct-ex (spec sys len-m cnt kw volt pf / m cores sec is-al n-par rho r0 x0-km x0 pfv sin-phi su u i-load du)
   (if (or (null kw) (<= kw 0.0) (<= len-m 0.0))
     nil
     (progn
-      (setq m      (qj:parse-spec-cores-sec spec)
-            cores  (nth 0 m) sec (nth 1 m) is-al (nth 2 m)
-            n-par  (float (max 1 cnt))
-            pf     0.85
-            sin-phi (sqrt (max 0.0 (- 1.0 (* pf pf))))
-            rho    (if is-al 0.030 0.0185)
-            r0     (/ (/ rho (max 1.0 sec)) n-par)
-            x0-km  (cond ((<= sec 16.0) 0.085) ((<= sec 70.0) 0.080) (T 0.075))
-            x0     (/ (* x0-km 0.001) n-par)
-            su     (strcase (if sys sys "P")))
+      (setq m       (qj:parse-spec-cores-sec spec)
+            cores   (nth 0 m) sec (nth 1 m) is-al (nth 2 m)
+            n-par   (float (max 1 cnt))
+            pfv     (max 0.1 (min 1.0 (if pf pf 0.85)))
+            sin-phi (sqrt (max 0.0 (- 1.0 (* pfv pfv))))
+            rho     (if is-al 0.030 0.0185)
+            r0      (/ (/ rho (max 1.0 sec)) n-par)
+            x0-km   (cond ((<= sec 16.0) 0.085) ((<= sec 70.0) 0.080) (T 0.075))
+            x0      (/ (* x0-km 0.001) n-par)
+            su      (strcase (if sys sys "P"))
+            u       (if (and volt (> volt 0.0)) volt
+                      (cond ((= su "DC") 1000.0)
+                            ((and (<= cores 3) (<= kw 10.0)) 220.0)
+                            (T 380.0))))
       (cond
-        ((= su "DC")
-         (setq u 1000.0 i-load (/ (* kw 1000.0) u)
-               du (* 2.0 i-load len-m r0))
+        ((or (= su "DC") (<= (abs (- u 1000.0)) 50.0))
+         (setq i-load (/ (* kw 1000.0) u)
+               du     (* 2.0 i-load len-m r0))
          (* 100.0 (/ du u)))
-        ((and (<= cores 3) (<= kw 10.0))
-         (setq u 220.0 i-load (/ (* kw 1000.0) (* u pf))
-               du (* 2.0 i-load len-m (+ (* r0 pf) (* x0 sin-phi))))
+        ((<= (abs (- u 220.0)) 20.0)
+         (setq i-load (/ (* kw 1000.0) (* u pfv))
+               du     (* 2.0 i-load len-m (+ (* r0 pfv) (* x0 sin-phi))))
          (* 100.0 (/ du u)))
         (T
-         (setq u 380.0 i-load (/ (* kw 1000.0) (* 1.7320508 u pf))
-               du (* 1.7320508 i-load len-m (+ (* r0 pf) (* x0 sin-phi))))
+         (setq i-load (/ (* kw 1000.0) (* 1.7320508 u pfv))
+               du     (* 1.7320508 i-load len-m (+ (* r0 pfv) (* x0 sin-phi))))
          (* 100.0 (/ du u)))
       )
     )
   )
+)
+
+(defun qj:calc-vdrop-pct (spec sys len-m cnt kw)
+  (qj:calc-vdrop-pct-ex spec sys len-m cnt kw nil 0.85)
 )
 
 ;; 辅助: 刷新当前对话框底部最终参数摘要行
@@ -2001,7 +2071,13 @@
            (set_tile \"ed_el1\" (qj:fmt (nth 3 _l) 2))
            (set_tile \"ed_el2\" (qj:fmt (nth 3 _l) 2))
            (set_tile \"ed_rk\"  (qj:fmt (nth 4 _l) 1))
-           (qj:set-dlg-summary (strcat (car (nth *QJ-TMP-POP-SYS* *QJ-SYS-LIST*)) \" | \" (get_tile \"ed_cnt\") \"x\" (car (nth *QJ-TMP-POP-MAT* *QJ-MAT-LIST*)) (qj:fmt (nth *QJ-TMP-POP-DN* *QJ-DN-LIST*) 0) \"-\" (car _l) \" | 标注=\" (if *QJ-TMP-TG-LAB* \"开\" \"关\"))))")
+           (if (= (car _l) \"DB\")
+             (set_tile \"ed_zone\" \"OUT\")
+             (if (= (strcase (qj:trim (get_tile \"ed_zone\"))) \"OUT\")
+               (set_tile \"ed_zone\" \"1F\")
+             )
+           )
+           (qj:set-dlg-summary (strcat (car (nth *QJ-TMP-POP-SYS* *QJ-SYS-LIST*)) \" | \" (get_tile \"ed_cnt\") \"x\" (car (nth *QJ-TMP-POP-MAT* *QJ-MAT-LIST*)) (qj:fmt (nth *QJ-TMP-POP-DN* *QJ-DN-LIST*) 0) \"-\" (car _l) \" | Zone=\" (get_tile \"ed_zone\") \" | 标注=\" (if *QJ-TMP-TG-LAB* \"开\" \"关\"))))")
       (action_tile "ed_el1" "(set_tile \"ed_el2\" $value)")
       (action_tile "accept"
         "(progn
@@ -2220,8 +2296,72 @@
   ok
 )
 
-;; 电缆敷设参数对话框 (切换系统自动更新电缆前缀 WP/WE/WC/WDC)
-(defun qj:dlg-link (from-tag to-tag / dcl-id ok sidx cidx i it)
+;; 二级面板: 国标电缆载流量参考与智能选型表
+(defun qj:dlg-ampacity (dcl-id ic-val n-par volt / ok rows it sp od amp iz-a iz-g rec-done tag sel-idx res)
+  (setq ok nil res nil rows nil rec-done nil)
+  (foreach it *QJ-CABLE-CATALOG*
+    (setq sp (car it))
+    (if (/= sp "自定义型号规格")
+      (progn
+        (setq od   (cadr it)
+              amp  (qj:lookup-cable-ampacity sp)
+              iz-a (car amp) iz-g (cadr amp)
+              tag  (cond
+                     ((<= ic-val 0.0) "")
+                     ((and (not rec-done) (>= (* iz-a n-par) ic-val))
+                      (setq rec-done T) " [推荐最小]")
+                     ((< (* iz-a n-par) ic-val) " [偏小]")
+                     (T " [富裕]")))
+        (setq rows (append rows (list (list (strcat sp " | OD=" (qj:fmt od 1)
+                                                    " | 桥架" (qj:fmt iz-a 0) "A | 直埋" (qj:fmt iz-g 0) "A" tag)
+                                            sp od))))
+      )
+    )
+  )
+  (if (and dcl-id rows (new_dialog "qj_amp_dlg" dcl-id))
+    (progn
+      (set_tile "txt_amp_ic"
+        (strcat "当前计算电流 Ic = " (qj:fmt ic-val 1) " A (电压 " (qj:fmt volt 0) "V, 并联 " (itoa n-par) " 根)"))
+      (qj:fill-list "lst_amp" (mapcar 'car rows) 0)
+      (setq *QJ-TMP-AMP-IDX* 0)
+      (action_tile "lst_amp" "(progn (setq *QJ-TMP-AMP-IDX* (atoi $value)) (if (= $reason 4) (done_dialog 1)))")
+      (action_tile "accept" "(done_dialog 1)")
+      (setq ok (= (start_dialog) 1))
+      (if ok
+        (progn
+          (setq sel-idx (max 0 (min (1- (length rows)) *QJ-TMP-AMP-IDX*))
+                res     (cdr (nth sel-idx rows)))
+        )
+      )
+    )
+  )
+  res
+)
+
+;; 辅助: 刷新 QJLINK 主面板的实时计算功率、计算电流、载流校核与摘要
+(defun qj:update-link-elec-tiles (/ v pe kx pf n-par sp res pc ic amp iz-tot st-txt)
+  (setq v     (car (nth *QJ-TMP-POP-VOLT* *QJ-VOLT-LIST*))
+        pe    (max 0.0 (qj:parse-real (get_tile "ed_pe") 0.0))
+        kx    (max 0.0 (qj:parse-real (get_tile "ed_kx") 0.85))
+        pf    (max 0.1 (min 1.0 (qj:parse-real (get_tile "ed_pf") 0.85)))
+        n-par (max 1 (qj:parse-int (get_tile "ed_n") 1))
+        sp    (qj:trim (get_tile "ed_spec"))
+        res   (qj:calc-load-current v pe kx pf)
+        pc    (car res) ic (cadr res)
+        amp   (qj:lookup-cable-ampacity sp)
+        iz-tot (* (float n-par) (car amp))
+        st-txt (cond
+                 ((<= ic 0.0) (strcat "参考载流 Iz=" (qj:fmt (car amp) 0) "x" (itoa n-par) "=" (qj:fmt iz-tot 0) "A (填Pe可校核)"))
+                 ((>= iz-tot ic) (strcat "载流=" (qj:fmt iz-tot 0) "A >= Ic (安全)"))
+                 (T (strcat "载流=" (qj:fmt iz-tot 0) "A < Ic (超载!请放大截面)"))))
+  (set_tile "txt_elec_calc"
+    (strcat "计算功率 Pc=" (qj:fmt pc 1) "kW | 计算电流 Ic=" (qj:fmt ic 1) "A | " st-txt))
+  (qj:set-dlg-summary
+    (strcat (get_tile "ed_cid") " | " (itoa n-par) "x(" sp ") | " (qj:fmt v 0) "V Ic=" (qj:fmt ic 1) "A"))
+)
+
+;; 电缆敷设参数对话框 (切换系统自动更新电缆前缀 WP/WE/WC/WDC + 电气负荷计算 + 二级载流量选型)
+(defun qj:dlg-link (from-tag to-tag / dcl-id ok sidx cidx vidx i it)
   (setq dcl-id (qj:load-dcl) ok nil)
   (if (and dcl-id (new_dialog "qj_link_dlg" dcl-id))
     (progn
@@ -2236,25 +2376,52 @@
         (setq i (1+ i))
       )
       (qj:fill-list "pop_spec" (mapcar 'car *QJ-CABLE-CATALOG*) cidx)
+      (setq vidx (qj:list-pos *QJ-CAB-VOLT* (mapcar 'car *QJ-VOLT-LIST*)))
+      (qj:fill-list "pop_volt" (mapcar 'cadr *QJ-VOLT-LIST*) (if vidx vidx 0))
       (set_tile "ed_spec" *QJ-CAB-SPEC*)
       (set_tile "ed_n" (itoa *QJ-CAB-N*))
       (set_tile "ed_od" (qj:fmt *QJ-CAB-OD* 1))
-      (set_tile "ed_kw" (qj:fmt *QJ-CAB-KW* 1))
+      (set_tile "ed_pe" (qj:fmt *QJ-CAB-PE* 1))
+      (set_tile "ed_kx" (qj:fmt *QJ-CAB-KX* 2))
+      (set_tile "ed_pf" (qj:fmt *QJ-CAB-PF* 2))
       (set_tile "tg_via" (if *QJ-CAB-VIA* "1" "0"))
       (set_tile "tg_trace" (if *QJ-CAB-TRACE* "1" "0"))
       (setq *QJ-TMP-TG-VIA*   *QJ-CAB-VIA*
             *QJ-TMP-TG-TRACE* *QJ-CAB-TRACE*
-            *QJ-TMP-POP-SYS*  (if sidx sidx 0))
-      (qj:set-dlg-summary (strcat *QJ-CAB-ID* " | " (itoa *QJ-CAB-N*) "x(" *QJ-CAB-SPEC* ") | P=" (qj:fmt *QJ-CAB-KW* 1) "kW | 高亮=" (if *QJ-CAB-TRACE* "开" "关")))
-      (action_tile "tg_via"   "(progn (setq *QJ-TMP-TG-VIA*   (= $value \"1\")) (qj:set-dlg-summary (strcat (get_tile \"ed_cid\") \" | 必经点=\" (if *QJ-TMP-TG-VIA* \"开\" \"关\") \" | 高亮=\" (if *QJ-TMP-TG-TRACE* \"开\" \"关\"))))")
-      (action_tile "tg_trace" "(progn (setq *QJ-TMP-TG-TRACE* (= $value \"1\")) (qj:set-dlg-summary (strcat (get_tile \"ed_cid\") \" | 必经点=\" (if *QJ-TMP-TG-VIA* \"开\" \"关\") \" | 高亮=\" (if *QJ-TMP-TG-TRACE* \"开\" \"关\"))))")
+            *QJ-TMP-POP-SYS*  (if sidx sidx 0)
+            *QJ-TMP-POP-VOLT* (if vidx vidx 0))
+      (qj:update-link-elec-tiles)
+      (action_tile "tg_via"   "(setq *QJ-TMP-TG-VIA*   (= $value \"1\"))")
+      (action_tile "tg_trace" "(setq *QJ-TMP-TG-TRACE* (= $value \"1\"))")
+      (action_tile "pop_volt" "(progn (setq *QJ-TMP-POP-VOLT* (atoi $value)) (qj:update-link-elec-tiles))")
+      (action_tile "ed_pe"    "(qj:update-link-elec-tiles)")
+      (action_tile "ed_kx"    "(qj:update-link-elec-tiles)")
+      (action_tile "ed_pf"    "(qj:update-link-elec-tiles)")
+      (action_tile "ed_n"     "(qj:update-link-elec-tiles)")
+      (action_tile "btn_ampacity"
+        "(progn
+           (setq _v  (car (nth *QJ-TMP-POP-VOLT* *QJ-VOLT-LIST*))
+                 _pe (max 0.0 (qj:parse-real (get_tile \"ed_pe\") 0.0))
+                 _kx (max 0.0 (qj:parse-real (get_tile \"ed_kx\") 0.85))
+                 _pf (max 0.1 (min 1.0 (qj:parse-real (get_tile \"ed_pf\") 0.85)))
+                 _np (max 1 (qj:parse-int (get_tile \"ed_n\") 1))
+                 _ic (cadr (qj:calc-load-current _v _pe _kx _pf))
+                 _pick (qj:dlg-ampacity dcl-id _ic _np _v))
+           (if _pick
+             (progn
+               (set_tile \"ed_spec\" (car _pick))
+               (set_tile \"ed_od\" (qj:fmt (cadr _pick) 1))
+               (qj:update-link-elec-tiles))))")
 
       (action_tile "pop_sys"
         "(progn
            (setq *QJ-TMP-POP-SYS* (atoi $value)
                  _sc (car (nth *QJ-TMP-POP-SYS* *QJ-SYS-LIST*)))
            (set_tile \"ed_cid\" (qj:next-cable-id _sc))
-           (qj:set-dlg-summary (strcat (qj:next-cable-id _sc) \" | 系统=\" _sc \" | \" (get_tile \"ed_n\") \"x(\" (get_tile \"ed_spec\") \")\")))")
+           (if (= _sc \"DC\")
+             (progn (setq *QJ-TMP-POP-VOLT* 2) (set_tile \"pop_volt\" \"2\"))
+           )
+           (qj:update-link-elec-tiles))")
       (action_tile "pop_spec"
         "(progn
            (setq _c (nth (atoi $value) *QJ-CABLE-CATALOG*))
@@ -2268,9 +2435,9 @@
                    (setq *QJ-TMP-POP-SYS* _si)
                    (set_tile \"pop_sys\" (itoa _si))
                    (set_tile \"ed_cid\" (qj:next-cable-id (caddr _c)))))
-               (qj:set-dlg-summary (strcat (get_tile \"ed_cid\") \" | \" (get_tile \"ed_n\") \"x(\" (car _c) \") OD=\" (qj:fmt (cadr _c) 1))))))")
+               (qj:update-link-elec-tiles))))")
       (action_tile "ed_spec"
-        "(set_tile \"ed_od\" (qj:fmt (qj:lookup-cable-od $value) 1))")
+        "(progn (set_tile \"ed_od\" (qj:fmt (qj:lookup-cable-od $value) 1)) (qj:update-link-elec-tiles))")
       (action_tile "accept"
         "(progn
            (setq *QJ-CAB-ID*    (qj:trim (get_tile \"ed_cid\"))
@@ -2278,7 +2445,14 @@
                  *QJ-CAB-SPEC*  (qj:trim (get_tile \"ed_spec\"))
                  *QJ-CAB-N*     (max 1 (qj:parse-int (get_tile \"ed_n\") 1))
                  *QJ-CAB-OD*    (max 2.0 (qj:parse-real (get_tile \"ed_od\") (qj:lookup-cable-od (get_tile \"ed_spec\"))))
-                 *QJ-CAB-KW*    (max 0.0 (qj:parse-real (get_tile \"ed_kw\") 0.0))
+                 *QJ-CAB-VOLT*  (car (nth *QJ-TMP-POP-VOLT* *QJ-VOLT-LIST*))
+                 *QJ-CAB-PE*    (max 0.0 (qj:parse-real (get_tile \"ed_pe\") 0.0))
+                 *QJ-CAB-KX*    (max 0.0 (qj:parse-real (get_tile \"ed_kx\") 0.85))
+                 *QJ-CAB-PF*    (max 0.1 (min 1.0 (qj:parse-real (get_tile \"ed_pf\") 0.85)))
+                 _calc          (qj:calc-load-current *QJ-CAB-VOLT* *QJ-CAB-PE* *QJ-CAB-KX* *QJ-CAB-PF*)
+                 *QJ-CAB-KW*    (car _calc)
+                 *QJ-CAB-IC*    (cadr _calc)
+                 *QJ-CAB-IZ*    (* (float *QJ-CAB-N*) (car (qj:lookup-cable-ampacity *QJ-CAB-SPEC*)))
                  *QJ-CAB-VIA*   *QJ-TMP-TG-VIA*
                  *QJ-CAB-TRACE* *QJ-TMP-TG-TRACE*)
            (if (= *QJ-CAB-ID* \"\") (setq *QJ-CAB-ID* (qj:next-cable-id *QJ-CAB-SYS*)))
@@ -2289,8 +2463,9 @@
   (if dcl-id (unload_dialog dcl-id))
   (if ok
     (princ (strcat "\n[敷设参数确认] " *QJ-CAB-ID* " (" *QJ-CAB-SYS* ") | " (itoa *QJ-CAB-N*) "x(" *QJ-CAB-SPEC*
-                   ") OD=" (qj:fmt *QJ-CAB-OD* 1) "mm | 负荷=" (qj:fmt *QJ-CAB-KW* 1) "kW | 必经点="
-                   (if *QJ-CAB-VIA* "开" "关") " | 高亮=" (if *QJ-CAB-TRACE* "开" "关")))
+                   ") | " (qj:fmt *QJ-CAB-VOLT* 0) "V Pe=" (qj:fmt *QJ-CAB-PE* 1) "kW Kx=" (qj:fmt *QJ-CAB-KX* 2)
+                   " cosφ=" (qj:fmt *QJ-CAB-PF* 2) " | Pc=" (qj:fmt *QJ-CAB-KW* 1) "kW Ic=" (qj:fmt *QJ-CAB-IC* 1)
+                   "A Iz=" (qj:fmt *QJ-CAB-IZ* 0) "A"))
   )
   ok
 )
@@ -4357,7 +4532,8 @@
                                   path-str c-ents seg-idx seg-n kv ent fkv tkv diag-f diag-t drop-rec
                                   reach-f reach-t phys-f brk ch dp
                                   rep-cnt rep-step rep-feed std-zone nkv nr-c nr-p nr-s
-                                  cab-kw l-vd-eval vd-pct vd-str)
+                                  cab-kw l-vd-eval vd-pct vd-str
+                                  cab-volt cab-pe cab-kx cab-pf cab-ic cab-iz)
   (setq gnodes  (nth 0 graph)
         adj     (nth 1 graph)
         eq-vmap (nth 2 graph)
@@ -4507,10 +4683,16 @@
             )
           )
           (setq cab-kw    (if (numberp *QJ-CAB-KW*) *QJ-CAB-KW* 0.0)
+                cab-volt  (if (numberp *QJ-CAB-VOLT*) *QJ-CAB-VOLT* 380.0)
+                cab-pe    (if (numberp *QJ-CAB-PE*) *QJ-CAB-PE* 0.0)
+                cab-kx    (if (numberp *QJ-CAB-KX*) *QJ-CAB-KX* 0.85)
+                cab-pf    (if (numberp *QJ-CAB-PF*) *QJ-CAB-PF* 0.85)
+                cab-ic    (cadr (qj:calc-load-current cab-volt cab-pe cab-kx cab-pf))
+                cab-iz    (* (float cnt) (car (qj:lookup-cable-ampacity spec)))
                 l-vd-eval (if (and (> rep-cnt 1) (= rep-feed "RADIAL"))
                             (+ l-single (* *QJ-K-WAVE* rep-step (float (1- rep-cnt))))
                             l-single)
-                vd-pct    (qj:calc-vdrop-pct spec cab-sys l-vd-eval cnt cab-kw)
+                vd-pct    (qj:calc-vdrop-pct-ex spec cab-sys l-vd-eval cnt cab-kw cab-volt cab-pf)
                 vd-str    (if vd-pct (qj:fmt vd-pct 2) ""))
 
           (qj:delete-cable-by-id cid)
@@ -4526,6 +4708,12 @@
                            (cons "SPEC" spec)
                            (cons "CNT" (itoa cnt))
                            (cons "OD" (qj:fmt od 1))
+                           (cons "VOLT" (qj:fmt cab-volt 0))
+                           (cons "PE" (qj:fmt cab-pe 1))
+                           (cons "KX" (qj:fmt cab-kx 2))
+                           (cons "PF" (qj:fmt cab-pf 2))
+                           (cons "IC" (qj:fmt cab-ic 1))
+                           (cons "IZ" (qj:fmt cab-iz 0))
                            (cons "KW" (qj:fmt cab-kw 1))
                            (cons "VDROP" vd-str)
                            (cons "LTRAY" (qj:fmt l-tray 2))
@@ -4643,7 +4831,9 @@
             (princ (strcat "\n  >> 单根工程长: " (qj:assoc-get "LSINGLE" mkv "0") " m"
                            "  |  合计总长: " (qj:assoc-get "LTOTAL" mkv "0") " m"
                            (if (/= (qj:assoc-get "VDROP" mkv "") "")
-                             (strcat "  |  负荷: " (qj:assoc-get "KW" mkv "0") "kW  |  压降 ΔU=" (qj:assoc-get "VDROP" mkv "") "%")
+                             (strcat "  |  " (qj:assoc-get "VOLT" mkv "380") "V Pc=" (qj:assoc-get "KW" mkv "0")
+                                     "kW Ic=" (qj:assoc-get "IC" mkv "0") "A/Iz=" (qj:assoc-get "IZ" mkv "0")
+                                     "A  |  压降 ΔU=" (qj:assoc-get "VDROP" mkv "") "%")
                              "")))
             (princ (strcat "\n  >> 途径路由: " (qj:assoc-get "PATH" mkv "")))
           )
@@ -5208,7 +5398,7 @@
                   (foreach ce (qj:assoc-get "CABLES" scene nil)
                     (if (and (null cpts)
                              (= (strcase (qj:assoc-get "CID" (nth 2 ce) "")) (strcase (qj:assoc-get "CID" ckv ""))))
-                      (setq cpts (nth 3 ce))
+                      (setq cpts (qj:get-ent-pts (nth 1 ce)))
                     )
                   )
                   (setq prev-in nil k 0)
@@ -5271,8 +5461,13 @@
                       (if (and (not inside-p)
                                (= (strcase (qj:assoc-get "CID" (nth 2 ce) "")) (strcase (qj:assoc-get "CID" ckv ""))))
                         (progn
-                          (setq proj (qj:poly-proj-t mid-pt (nth 3 ce)))
-                          (if (<= (nth 0 proj) w-tol) (setq inside-p T))
+                          (setq cpts (qj:get-ent-pts (nth 1 ce)))
+                          (if cpts
+                            (progn
+                              (setq proj (qj:poly-proj-t mid-pt cpts))
+                              (if (<= (nth 0 proj) w-tol) (setq inside-p T))
+                            )
+                          )
                         )
                       )
                     )
@@ -5364,7 +5559,7 @@
                         rids (qj:split (qj:assoc-get "RIDS" ckv "") ","))
                   (if (member (strcase tid) (mapcar 'strcase rids))
                     (progn
-                      (setq new-rids nil c-pts (nth 3 ce))
+                      (setq new-rids nil c-pts (qj:get-ent-pts (nth 1 ce)))
                       (foreach hit-id rids
                         (if (= (strcase hit-id) (strcase tid))
                           (foreach ne new-ents
@@ -5585,6 +5780,12 @@
                        "\",\"spec\":\"" (qj:json-esc (qj:assoc-get "SPEC" kv ""))
                        "\",\"cnt\":" (qj:assoc-get "CNT" kv "1")
                        ",\"od\":" (qj:assoc-get "OD" kv "20.0")
+                       ",\"volt\":" (qj:assoc-get "VOLT" kv "380")
+                       ",\"pe\":" (qj:assoc-get "PE" kv "0")
+                       ",\"kx\":" (qj:assoc-get "KX" kv "0.85")
+                       ",\"pf\":" (qj:assoc-get "PF" kv "0.85")
+                       ",\"ic\":" (qj:assoc-get "IC" kv "0")
+                       ",\"iz\":" (qj:assoc-get "IZ" kv "0")
                        ",\"kw\":" (qj:assoc-get "KW" kv "0")
                        ",\"locked\":" (if (= (qj:assoc-get "LOCKED" kv "0") "1") "true" "false")
                        ",\"l_tray\":" (qj:assoc-get "LTRAY" kv "0")

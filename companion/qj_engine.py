@@ -180,36 +180,35 @@ def apply_round(val: float, mode: str = "0.5") -> float:
     return round(val, 1)
 
 
-def calc_voltage_drop_pct(spec: str, sys_: str, length_m: float, cnt: int, kw: float, pf: float = 0.85) -> float | None:
+def calc_voltage_drop_pct(spec: str, sys_: str, length_m: float, cnt: int, kw: float, pf: float = 0.85, volt: float | None = None) -> float | None:
     """Calculate voltage drop ΔU% per GB/T & Industrial Power Supply Handbook (4th ed.),
     including both conductor resistance R0*cosφ and AC cable inductive reactance X0*sinφ."""
     if not kw or kw <= 0 or length_m <= 0:
         return None
     cores, sec, _, is_al = parse_spec_metrics(spec)
     n_par = max(1, cnt)
+    pfv = max(0.1, min(1.0, float(pf or 0.85)))
     # 70°C working temperature resistivity (ohm*mm2/m)
     rho = 0.030 if is_al else 0.0185
     r0_per_m = (rho / max(1.0, sec)) / n_par
     # Standard multi-core XLPE cable inductive reactance X0 (ohm/m), divided by parallel runs
     x0_km = 0.085 if sec <= 16.0 else (0.080 if sec <= 70.0 else 0.075)
     x0_per_m = (x0_km * 0.001) / n_par
-    sin_phi = math.sqrt(max(0.0, 1.0 - pf * pf))
+    sin_phi = math.sqrt(max(0.0, 1.0 - pfv * pfv))
     su = (sys_ or "P").upper()
-    if su == "DC":
-        u = 1000.0
+    u = float(volt) if (volt and volt > 0) else (1000.0 if su == "DC" else (220.0 if (cores <= 3 and kw <= 10.0) else 380.0))
+    if su == "DC" or abs(u - 1000.0) <= 50.0:
         i_load = (kw * 1000.0) / u
         du = 2.0 * i_load * length_m * r0_per_m
         return round(100.0 * du / u, 2)
-    if cores <= 3 and kw <= 10.0:
+    if abs(u - 220.0) <= 20.0:
         # Single-phase 220V
-        u = 220.0
-        i_load = (kw * 1000.0) / (u * pf)
-        du = 2.0 * i_load * length_m * (r0_per_m * pf + x0_per_m * sin_phi)
+        i_load = (kw * 1000.0) / (u * pfv)
+        du = 2.0 * i_load * length_m * (r0_per_m * pfv + x0_per_m * sin_phi)
         return round(100.0 * du / u, 2)
-    # Three-phase 380V
-    u = 380.0
-    i_load = (kw * 1000.0) / (math.sqrt(3.0) * u * pf)
-    du = math.sqrt(3.0) * i_load * length_m * (r0_per_m * pf + x0_per_m * sin_phi)
+    # Three-phase 380V / 10kV
+    i_load = (kw * 1000.0) / (math.sqrt(3.0) * u * pfv)
+    du = math.sqrt(3.0) * i_load * length_m * (r0_per_m * pfv + x0_per_m * sin_phi)
     return round(100.0 * du / u, 2)
 
 
@@ -740,7 +739,10 @@ class QJProjectEngine:
             l_eval = float(c.get("l_single", 0.0))
             if rc > 1 and rfeed == "RADIAL":
                 l_eval = l_eval + k_wave * rstep * (rc - 1)
-            vd = calc_voltage_drop_pct(c.get("spec", ""), c.get("sys", "P"), l_eval, int(c.get("cnt", 1)), kw)
+            vd = calc_voltage_drop_pct(
+                c.get("spec", ""), c.get("sys", "P"), l_eval, int(c.get("cnt", 1)), kw,
+                pf=float(c.get("pf") or 0.85), volt=float(c.get("volt") or 0.0) or None,
+            )
             c["vdrop_pct"] = vd
             if vd is not None and vd > 5.0:
                 issues.append({

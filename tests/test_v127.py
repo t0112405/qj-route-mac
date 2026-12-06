@@ -55,12 +55,11 @@ def test_v127_contracts() -> None:
     assert '(qj:pick-scope-scene "统计")' in lsp
     assert '(qj:pick-scope-scene "导出")' in lsp
 
-    # 6. QJToolbar 工程量统计 section
-    assert 'CmdSection(title: "工程量统计"' in swift
-    assert 'CmdItem(title: "工程量统计", cmd: "QJSTAT"' in swift
+    # 6. QJToolbar keeps CAD 统计表 (QJTABLE)
+    assert 'cmd: "QJTABLE"' in swift
 
     # 7. CAD-side voltage drop calculation
-    assert 'key = "ed_kw"' in dcl
+    assert 'key = "ed_pe"' in dcl or 'key = "ed_kw"' in dcl
     assert "(defun qj:calc-vdrop-pct" in lsp
     assert '"压降ΔU%"' in lsp
     print("  [PASS] All v1.2.7 contracts verified!")

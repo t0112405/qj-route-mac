@@ -523,12 +523,44 @@ qj_link_dlg : dialog {
         edit_width = 7;
         edit_limit = 16;
       }
+      : button {
+        key = "btn_ampacity";
+        label = "载流量与智能选型 >>";
+      }
+    }
+  }
+  : boxed_column {
+    label = "电气负荷计算与载流实时校核";
+    : row {
+      : popup_list {
+        key = "pop_volt";
+        label = "电压等级:";
+        edit_width = 16;
+      }
       : edit_box {
-        key = "ed_kw";
-        label = "负荷 P (kW):";
+        key = "ed_pe";
+        label = "安装功率 Pe(kW):";
         edit_width = 7;
         edit_limit = 12;
       }
+    }
+    : row {
+      : edit_box {
+        key = "ed_kx";
+        label = "同时系数 Kx:";
+        edit_width = 6;
+        edit_limit = 10;
+      }
+      : edit_box {
+        key = "ed_pf";
+        label = "功率因数 cosφ:";
+        edit_width = 6;
+        edit_limit = 10;
+      }
+    }
+    : text {
+      key = "txt_elec_calc";
+      label = "计算功率 Pc = 0.0 kW | 计算电流 Ic = 0.0 A | 载流量校核: -";
     }
   }
   : boxed_column {
@@ -543,6 +575,25 @@ qj_link_dlg : dialog {
     }
   }
   : text { key = "txt_summary"; label = ""; }
+  ok_cancel;
+}
+
+qj_amp_dlg : dialog {
+  label = "国标电缆载流量参考与智能选型表 (GB/T 16895)";
+  : text {
+    key = "txt_amp_ic";
+    label = "当前计算电流 Ic = 0.0 A | 请双击或选中后点确定回填规格";
+  }
+  : list_box {
+    key = "lst_amp";
+    width = 76;
+    height = 16;
+    fixed_width_font = true;
+  }
+  : text {
+    key = "txt_amp_note";
+    label = "说明: 铜芯交联聚乙烯电缆 (25~30°C 空气/桥架 vs 直埋/穿管折减)，铝芯按 0.78 折算";
+  }
   ok_cancel;
 }
 

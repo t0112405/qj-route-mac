@@ -289,14 +289,10 @@ final class ToolbarAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             CmdItem(title: "手动改道",   cmd: "QJREROUTE", tip: "指定必经段或禁行段重新敷设并锁定", accent: .systemOrange),
             CmdItem(title: "拓扑诊断",   cmd: "QJDIAG",    tip: "命令行输出桥架/井/管/设备挂接明细", accent: .systemGray),
         ]),
-        CmdSection(title: "工程量统计", items: [
-            CmdItem(title: "工程量统计", cmd: "QJSTAT",    tip: "命令行即时汇总全图工程量", accent: .systemPurple),
-            CmdItem(title: "工程统计表", cmd: "QJTABLE",   tip: "生成CAD统计表(支持框选局部)并导出快照", accent: .systemPurple),
-            CmdItem(title: "导出快照",   cmd: "QJEXPORT",  tip: "导出 v1.2 JSON 拓扑快照(支持整图/框选)", accent: .systemIndigo),
-        ]),
         CmdSection(title: "系统与设置", items: [
             CmdItem(title: "全局设置",   cmd: "QJSET",     tip: "设置比例/字高/吸附容差/上桥阈值/波形系数", accent: .systemGray),
             CmdItem(title: "图层初始化", cmd: "QJINIT",    tip: "初始化全部 QJ_* 标准图层与线型", accent: .systemGray),
+            CmdItem(title: "导出快照",   cmd: "QJEXPORT",  tip: "导出 v1.2 JSON 拓扑快照(支持整图/框选)", accent: .systemIndigo),
             CmdItem(title: "命令帮助",   cmd: "QJHELP",    tip: "在命令行打印全部 QJRouteMac 命令清单", accent: .systemGray),
         ]),
     ]
