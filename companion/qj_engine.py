@@ -1189,3 +1189,108 @@ class QJProjectEngine:
         with open(out_path, "w", encoding="utf-8", newline="\n") as f:
             f.write("\n".join(lines) + "\n")
         return out_path
+
+
+def merge_snapshots(snapshots: list[dict[str, Any]], project_name: str = "多图纸合并汇总") -> dict[str, Any]:
+    """Merge multiple QJRouteSnapshot JSON dicts across DWGs with collision-safe ID scoping."""
+    valid_snaps = [s for s in snapshots if isinstance(s, dict)]
+    if not valid_snaps:
+        raise ValueError("至少需要 1 份有效的图纸快照 JSON")
+
+    # Count occurrences of route IDs, equipment tags, and cable IDs across DWGs
+    rid_occ: dict[str, int] = {}
+    eq_occ: dict[str, int] = {}
+    cid_occ: dict[str, int] = {}
+    for sn in valid_snaps:
+        seen_r: set[str] = set()
+        for key in ("trays", "trenches", "pipes", "wells"):
+            for item in sn.get(key) or []:
+                rid = str(item.get("id") or "").strip().upper()
+                if rid and rid not in seen_r:
+                    seen_r.add(rid)
+                    rid_occ[rid] = rid_occ.get(rid, 0) + 1
+        seen_e: set[str] = set()
+        for eq in sn.get("equipment") or []:
+            tag = str(eq.get("tag") or "").strip().upper()
+            if tag and tag not in seen_e:
+                seen_e.add(tag)
+                eq_occ[tag] = eq_occ.get(tag, 0) + 1
+        seen_c: set[str] = set()
+        for c in sn.get("cables") or []:
+            cid = str(c.get("cid") or "").strip().upper()
+            if cid and cid not in seen_c:
+                seen_c.add(cid)
+                cid_occ[cid] = cid_occ.get(cid, 0) + 1
+
+    first = valid_snaps[0]
+    merged: dict[str, Any] = {
+        "schema_version": first.get("schema_version", "1.2"),
+        "plugin_version": first.get("plugin_version", "1.3.0-Mac"),
+        "dwg_dir": next((s.get("dwg_dir") for s in valid_snaps if s.get("dwg_dir")), "/tmp/"),
+        "dwg_base": project_name or "多图纸合并汇总",
+        "unit": first.get("unit", "mm"),
+        "k_wave": float(first.get("k_wave", 1.025)),
+        "settings": dict(first.get("settings") or {}),
+        "source_dwgs": [],
+        "trays": [], "trenches": [], "pipes": [], "wells": [],
+        "equipment": [], "nodes": [], "cables": [],
+    }
+
+    used_prefixes: set[str] = set()
+    for idx, sn in enumerate(valid_snaps, 1):
+        base = str(sn.get("dwg_base") or f"DWG{idx}").strip()
+        prefix = base
+        if prefix in used_prefixes:
+            prefix = f"{base}#{idx}"
+        used_prefixes.add(prefix)
+        merged["source_dwgs"].append(base)
+
+        rid_map: dict[str, str] = {}
+        for key in ("trays", "trenches", "pipes", "wells"):
+            for item in sn.get(key) or []:
+                row = dict(item)
+                rid = str(row.get("id") or "").strip()
+                if rid and rid_occ.get(rid.upper(), 0) > 1:
+                    new_rid = f"{prefix}:{rid}"
+                    rid_map[rid.upper()] = new_rid
+                    row["id"] = new_rid
+                row["source_dwg"] = base
+                merged[key].append(row)
+
+        eq_map: dict[str, str] = {}
+        for eq in sn.get("equipment") or []:
+            row = dict(eq)
+            tag = str(row.get("tag") or "").strip()
+            if tag and eq_occ.get(tag.upper(), 0) > 1:
+                new_tag = f"{prefix}:{tag}"
+                eq_map[tag.upper()] = new_tag
+                row["tag"] = new_tag
+            row["source_dwg"] = base
+            merged["equipment"].append(row)
+
+        for nd in sn.get("nodes") or []:
+            row = dict(nd)
+            nid = str(row.get("id") or "").strip()
+            if nid and len(valid_snaps) > 1:
+                row["id"] = f"{prefix}:{nid}"
+            row["source_dwg"] = base
+            merged["nodes"].append(row)
+
+        for c in sn.get("cables") or []:
+            row = dict(c)
+            cid = str(row.get("cid") or "").strip()
+            if cid and cid_occ.get(cid.upper(), 0) > 1:
+                row["cid"] = f"{prefix}:{cid}"
+            ftag = str(row.get("from") or "").strip()
+            ttag = str(row.get("to") or "").strip()
+            if ftag.upper() in eq_map:
+                row["from"] = eq_map[ftag.upper()]
+            if ttag.upper() in eq_map:
+                row["to"] = eq_map[ttag.upper()]
+            raw_rids = [x.strip() for x in str(row.get("rids") or "").split(",") if x.strip()]
+            mapped_rids = [rid_map.get(r.upper(), r) for r in raw_rids]
+            row["rids"] = ",".join(mapped_rids)
+            row["source_dwg"] = base
+            merged["cables"].append(row)
+
+    return merged

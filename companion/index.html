@@ -401,6 +401,7 @@
     <div class="actions">
       <button type="button" id="btn-reload">重新加载 CAD 快照</button>
       <button type="button" id="btn-open-json">打开 JSON 快照</button>
+      <button type="button" id="btn-merge-json">多图合并汇总</button>
       <button type="button" id="btn-route-all" class="primary">一键多约束寻路</button>
       <button type="button" id="btn-export-xlsx" class="success">导出 5-Sheet Excel (.xlsx)</button>
       <button type="button" id="btn-export-sync">生成 CAD 回写 (QJSYNC)</button>
@@ -408,6 +409,7 @@
   </header>
 
   <input type="file" id="file-json" class="hidden-input" accept=".json">
+  <input type="file" id="file-merge-json" class="hidden-input" accept=".json" multiple>
   <input type="file" id="file-csv" class="hidden-input" accept=".csv,.txt">
 
   <main class="container">
@@ -822,6 +824,25 @@
       e.target.value = '';
     });
 
+    $('#btn-merge-json').addEventListener('click', () => $('#file-merge-json').click());
+    $('#file-merge-json').addEventListener('change', async (e) => {
+      const files = Array.from(e.target.files || []);
+      if (!files.length) return;
+      try {
+        const snapshots = [];
+        for (const f of files) {
+          snapshots.push({ filename: f.name, snapshot: JSON.parse(await f.text()) });
+        }
+        const r = await api('/api/merge-snapshots', {
+          snapshots,
+          project_name: `多图合并汇总(${files.length}张)`,
+        });
+        render(r.state);
+        showToast(r.message);
+      } catch (err) { showToast('多图合并失败: ' + err); }
+      e.target.value = '';
+    });
+
     $('#btn-import-csv').addEventListener('click', () => $('#file-csv').click());
     $('#file-csv').addEventListener('change', async (e) => {
       const f = e.target.files[0];
@@ -829,6 +850,25 @@
       const r = await api('/api/import-csv', { csv_text: await f.text() });
       render(r.state);
       showToast(r.message);
+      e.target.value = '';
+    });
+
+    $('#btn-merge-json').addEventListener('click', () => $('#file-merge-json').click());
+    $('#file-merge-json').addEventListener('change', async (e) => {
+      const files = Array.from(e.target.files || []);
+      if (!files.length) return;
+      try {
+        const snapshots = [];
+        for (const f of files) {
+          snapshots.push({ filename: f.name, snapshot: JSON.parse(await f.text()) });
+        }
+        const r = await api('/api/merge-snapshots', {
+          snapshots,
+          project_name: `多图合并汇总(${files.length}张)`,
+        });
+        render(r.state);
+        showToast(r.message);
+      } catch (err) { showToast('多图合并失败: ' + err); }
       e.target.value = '';
     });
 

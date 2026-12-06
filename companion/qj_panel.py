@@ -28,7 +28,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
-from qj_engine import QJProjectEngine, parse_spec_metrics
+from qj_engine import QJProjectEngine, merge_snapshots, parse_spec_metrics
 from qj_xlsx import export_excel_report
 
 LATEST_PTR = "/tmp/qj_route_latest.txt"
@@ -290,6 +290,30 @@ def make_handler(state: PanelState):
                         self._send_json({"ok": True, "message": "已载入拓扑快照！", "state": state.payload()})
                     else:
                         self._send_json({"ok": False, "message": "快照格式无效"}, 400)
+                    return
+
+                if self.path == "/api/merge-snapshots":
+                    items = body.get("snapshots") or []
+                    snaps: list[dict[str, Any]] = []
+                    for it in items:
+                        if isinstance(it, dict) and isinstance(it.get("snapshot"), dict):
+                            sn = dict(it["snapshot"])
+                            if not sn.get("dwg_base") and it.get("filename"):
+                                sn["dwg_base"] = os.path.splitext(str(it["filename"]))[0]
+                            snaps.append(sn)
+                        elif isinstance(it, dict) and ("cables" in it or "trays" in it):
+                            snaps.append(it)
+                    if not snaps:
+                        self._send_json({"ok": False, "message": "请至少选择 1 份有效的 JSON 快照文件"}, 400)
+                        return
+                    proj_name = (body.get("project_name") or f"多图合并汇总({len(snaps)}张)").strip()
+                    merged = merge_snapshots(snaps, project_name=proj_name)
+                    state.load_json_dict(merged, f"{proj_name}.json")
+                    self._send_json({
+                        "ok": True,
+                        "message": f"已合并 {len(snaps)} 张图纸快照: {', '.join(merged.get('source_dwgs', []))}",
+                        "state": state.payload(),
+                    })
                     return
 
                 if self.path == "/api/cable/upsert":
