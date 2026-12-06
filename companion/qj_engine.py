@@ -47,7 +47,7 @@ SPEC_OD_TABLE = [
 def parse_spec_metrics(spec: str) -> tuple[int, float, float, bool]:
     """Return (cores, main_section_mm2, est_od_mm, is_aluminum)."""
     s = (spec or "").upper()
-    is_al = ("YJLV" in s) or ("VLV" in s) or ("AL" in s)
+    is_al = ("YJLH" in s) or ("VLHV" in s) or ("YJLV" in s) or ("VLV" in s) or ("AL" in s)
     m = re.search(r"(\d+)\s*[X×*]\s*(\d+(?:\.\d+)?)", s)
     if not m:
         return (4, 10.0, 20.0, is_al)
@@ -824,53 +824,80 @@ class QJProjectEngine:
             row["total_len_m"] = round(float(tr.get("len_m", 0.0)) * zm, 2)
             trenches_out.append(row)
 
-        # 4. Pipe fill rates, 1.5D & bend limits
+        # 4. Pipe fill rates, GB 50217 1-cable-per-duct hole check, 1.5D & bend limits
         pipes_out = []
         over_pipes = 0
         for p in self.data["pipes"]:
             pid = p.get("id", "")
+            pzone = (p.get("zone") or "1F").strip().upper()
             dn = float(p.get("dn", 50))
             pcnt = max(1, int(p.get("cnt", 1)))
             din = DN_INNER.get(int(dn), dn * 0.92)
-            area = max(1.0, pcnt * 0.785398 * din * din)
+            one_area = max(1.0, 0.785398 * din * din)
+            area = pcnt * one_area
             used = 0.0
             ccnt = 0
             max_od = 0.0
+            pwr_holes = 0
+            ctl_area = 0.0
             for c in cables:
                 rids = [x.strip() for x in (c.get("rids") or "").split(",") if x.strip()]
                 if pid in rids:
                     n_c = max(1, int(c.get("cnt", 1)))
+                    rc = max(1, int(c.get("repcnt", 1) or 1))
+                    rfeed = (c.get("feed") or "RADIAL").strip().upper()
+                    cz = (c.get("stdzone") or "").strip().upper()
+                    mult = rc if (rc > 1 and rfeed == "RADIAL" and pzone != cz) else 1
                     od = float(c.get("od", 20.0))
-                    used += n_c * 0.785398 * od * od
-                    ccnt += n_c
+                    csys = (c.get("sys") or "P").strip().upper()
+                    used += (n_c * mult) * 0.785398 * od * od
+                    ccnt += n_c * mult
                     max_od = max(max_od, od)
-            pct = 100.0 * used / area
+                    if csys == "C":
+                        ctl_area += (n_c * mult) * 0.785398 * od * od
+                    else:
+                        pwr_holes += n_c * mult
+            ctl_holes = max(1, math.ceil(ctl_area / (0.40 * one_area))) if ctl_area > 0 else 0
+            used_holes = pwr_holes + ctl_holes
+            spare_holes = pcnt - used_holes
+            pct_1 = (100.0 * 0.785398 * max_od * max_od / one_area) if pwr_holes > 0 else 0.0
+            pct = max(100.0 * used / area, pct_1)
             pts = [(float(pt[0]), float(pt[1])) for pt in (p.get("pts") or [])]
             bends = int(p.get("bends")) if p.get("bends") is not None else poly_bend_count(pts)
             len_m = float(p.get("len_m", 0.0))
             max_len = pipe_max_len_by_bends(bends)
-            if pct > 40.0:
-                status = "OVER_FILL"
+            if spare_holes < 0:
+                status = "OVER_CNT"
             elif ccnt > 0 and din < 1.5 * max_od:
                 status = "OVER_DIA"
+            elif pct > 40.0:
+                status = "OVER_FILL"
             elif len_m > max_len:
                 status = "OVER_BEND"
-            elif pct >= 30.0:
+            elif pct >= 30.0 or (used_holes > 0 and spare_holes == 0):
                 status = "WARN"
             else:
                 status = "OK"
-            rec_dn, rec_pct = recommend_pipe_dn(used, max_od, pcnt, dn) if status in ("OVER_FILL", "OVER_DIA") else (int(dn), pct)
-            pzone = (p.get("zone") or "1F").strip().upper()
+            rec_cnt = (used_holes + 1) if spare_holes < 0 else pcnt
+            rec_dn, rec_pct = recommend_pipe_dn(used, max_od, max(pcnt, rec_cnt), dn) if status in ("OVER_CNT", "OVER_FILL", "OVER_DIA") else (int(dn), pct)
             zm = zone_mult.get(pzone, 1)
             row = dict(p)
             row.update({
-                "cable_cnt": ccnt, "fill_pct": round(pct, 2), "max_od": round(max_od, 1),
+                "cable_cnt": ccnt, "used_holes": used_holes, "spare_holes": spare_holes,
+                "rec_cnt": int(rec_cnt), "fill_pct": round(pct, 2), "max_od": round(max_od, 1),
                 "din": round(din, 1), "bends": bends, "max_len": max_len,
                 "status": status, "rec_dn": int(rec_dn), "rec_pct": round(rec_pct, 1),
                 "zone_mult": zm,
             })
             pipes_out.append(row)
-            if status in ("OVER_FILL", "OVER_DIA"):
+            if status == "OVER_CNT":
+                over_pipes += 1
+                issues.append({
+                    "severity": "ERROR", "category": "埋管管孔不足", "target": pid,
+                    "message": f"{pcnt}×DN{int(dn)} 埋管共 {pcnt} 孔，电力一孔一缆已占 {used_holes} 孔，缺少 {-spare_holes} 孔",
+                    "advice": f"按 N+1 预留 1 孔建议扩容为 {int(rec_cnt)}×DN{int(rec_dn)}。",
+                })
+            elif status in ("OVER_FILL", "OVER_DIA"):
                 over_pipes += 1
                 msg = f"穿管率 {pct:.1f}% > 40%" if status == "OVER_FILL" else f"管内径 {din:.0f}mm < 1.5×电缆外径({max_od:.1f}mm)"
                 issues.append({
@@ -1067,12 +1094,20 @@ class QJProjectEngine:
                     t["w"], t["h"] = rw, rh
                     t["_upgraded"] = True
                     up_t += 1
-        p_rec = {p["id"]: p["rec_dn"] for p in rep["pipes"] if p["status"] in ("OVER_FILL", "OVER_DIA")}
+        p_rec = {p["id"]: (p["rec_dn"], p.get("rec_cnt", p.get("cnt", 1))) for p in rep["pipes"] if p["status"] in ("OVER_CNT", "OVER_FILL", "OVER_DIA")}
         for p in self.data["pipes"]:
-            if p["id"] in p_rec and p_rec[p["id"]] > float(p.get("dn", 0)):
-                p["dn"] = p_rec[p["id"]]
-                p["_upgraded"] = True
-                up_p += 1
+            if p["id"] in p_rec:
+                rdn, rcnt = p_rec[p["id"]]
+                changed = False
+                if rdn > float(p.get("dn", 0)):
+                    p["dn"] = rdn
+                    changed = True
+                if rcnt > int(p.get("cnt", 1)):
+                    p["cnt"] = rcnt
+                    changed = True
+                if changed:
+                    p["_upgraded"] = True
+                    up_p += 1
         return {"upgraded_trays": up_t, "upgraded_pipes": up_p}
 
     def import_csv_text(self, csv_text: str) -> dict[str, int]:
@@ -1137,7 +1172,7 @@ class QJProjectEngine:
                 lines.append(f"UPGRADE_TRAY,{t['id']},{int(float(t['w']))},{int(float(t['h']))}")
         for p in self.data["pipes"]:
             if p.get("_upgraded"):
-                lines.append(f"UPGRADE_PIPE,{p['id']},{int(float(p['dn']))}")
+                lines.append(f"UPGRADE_PIPE,{p['id']},{int(float(p['dn']))},{int(p.get('cnt', 1))}")
         for c in self.data["cables"]:
             lk = "1" if c.get("locked") else "0"
             spec_clean = str(c.get("spec", "")).replace(",", " ")

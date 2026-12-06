@@ -481,9 +481,10 @@ def export_excel_report(report_data: dict, out_path: str) -> str:
     s4 = _SheetBuilder("埋管与电缆井清单", ss)
     h4 = [
         "编号", "系统", "管材规格", "并行管数", "敷设方式", "标高(m)", "单管长(m)",
-        "折算总长(m)", "弯头数", "无盒限长(m)", "穿缆根数", "穿管率", "规范状态", "推荐管径"
+        "折算总长(m)", "弯头数", "无盒限长(m)", "穿缆根数", "已占孔数", "空余孔数",
+        "穿管率", "规范状态", "推荐管径/管数"
     ]
-    s4.add_banner("埋管/保护管穿管率、弯头校核及电缆井材料清单", subtitle, len(h4))
+    s4.add_banner("埋管/保护管穿管率、一孔一缆、弯头校核及电缆井材料清单", subtitle, len(h4))
     s4.add_headers(h4, set_autofilter=True)
     p_start = 4
     tot_p_len = 0.0
@@ -494,22 +495,33 @@ def export_excel_report(report_data: dict, out_path: str) -> str:
         tlen = round(slen * pcnt * zm, 2)
         tot_p_len += tlen
         pct = float(p.get("fill_pct", 0.0)) / 100.0
+        used_holes = int(p.get("used_holes", p.get("cable_cnt", 0)))
+        spare_holes = int(p.get("spare_holes", pcnt - used_holes))
+        rec_cnt = int(p.get("rec_cnt", pcnt) or pcnt)
+        rec_dn_val = int(p.get("rec_dn") or float(p.get("dn", 50)))
         st = p.get("status", "OK")
-        if st in ("OVER_FILL", "OVER_DIA"):
+        if st == "OVER_CNT":
+            st_idx = 9
+            st_lbl = f"管孔不足(缺{abs(spare_holes)}孔)"
+            rec_spec = f"{rec_cnt}xDN{rec_dn_val}"
+        elif st in ("OVER_FILL", "OVER_DIA"):
             st_idx, st_lbl = 9, ("穿管超载" if st == "OVER_FILL" else "管径<1.5D")
+            rec_spec = f"{rec_cnt}xDN{rec_dn_val}" if rec_cnt != pcnt else f"DN{rec_dn_val}"
         elif st in ("OVER_BEND", "WARN"):
             st_idx, st_lbl = 8, ("需增过线盒" if st == "OVER_BEND" else "接近限值")
+            rec_spec = "-"
         else:
             st_idx, st_lbl = 7, "合规"
-        rec_dn = f"DN{int(p['rec_dn'])}" if st in ("OVER_FILL", "OVER_DIA") and p.get("rec_dn") else "-"
+            rec_spec = "-"
+        spare_idx = 9 if spare_holes < 0 else 5
         s4.add_row([
             (p.get("id", ""), 13, None), (p.get("sys", "P"), 13, None),
             (f"{p.get('mat', 'SC')}DN{int(float(p.get('dn', 50)))}", 13, None),
             (pcnt, 5, None), (p.get("lay", "FC"), 13, None),
             (f"{float(p.get('el1', -0.1)):+.2f}", 13, None), (slen, 4, None), (tlen, 4, None),
             (int(p.get("bends", 0)), 5, None), (round(float(p.get("max_len", 30.0)), 1), 4, None),
-            (int(p.get("cable_cnt", 0)), 5, None), (round(pct, 4), 6, None),
-            (st_lbl, st_idx, None), (rec_dn, 13, None),
+            (int(p.get("cable_cnt", 0)), 5, None), (used_holes, 5, None), (spare_holes, spare_idx, None),
+            (round(pct, 4), 6, None), (st_lbl, st_idx, None), (rec_spec, 13, None),
         ])
     if pipes:
         p_end = p_start + len(pipes) - 1
@@ -517,20 +529,20 @@ def export_excel_report(report_data: dict, out_path: str) -> str:
             ("埋管合计", 10, None), (f"{len(pipes)} 段", 10, None),
             ("", 10, None), ("", 10, None), ("", 10, None), ("", 10, None), ("", 10, None),
             (round(tot_p_len, 2), 11, f"SUM(H{p_start}:H{p_end})"),
-            ("", 10, None), ("", 10, None), ("", 10, None), ("", 10, None), ("", 10, None), ("", 10, None),
+            ("", 10, None), ("", 10, None), ("", 10, None), ("", 10, None), ("", 10, None),
+            ("", 10, None), ("", 10, None), ("", 10, None),
         ], height=23.0)
 
     s4.add_blank()
     s4.add_section_header(f"电缆井 / 手孔井清单 (共 {len(wells)} 座)", len(h4))
-    s4.add_headers(["井编号", "系统", "井宽W(mm)", "井长L(mm)", "井深H(mm)", "井底标高(m)", "单次盘留(m)", "区域", "", "", "", "", "", ""])
+    s4.add_headers(["井编号", "系统", "井宽W(mm)", "井长L(mm)", "井深H(mm)", "井底标高(m)", "单次盘留(m)", "区域"] + [""] * (len(h4) - 8))
     for w in wells:
         s4.add_row([
             (w.get("id", ""), 13, None), (w.get("sys", "ALL"), 13, None),
             (int(float(w.get("w", 1200))), 5, None), (int(float(w.get("l", 1200))), 5, None),
             (int(float(w.get("h", 1400))), 5, None), (f"{float(w.get('el', -1.2)):+.2f}", 13, None),
             (round(float(w.get("extra", 1.5)), 2), 4, None), (w.get("zone", "OUT"), 13, None),
-            ("", 0, None), ("", 0, None), ("", 0, None), ("", 0, None), ("", 0, None), ("", 0, None),
-        ])
+        ] + [("", 0, None)] * (len(h4) - 8))
 
     # ------------------------------------------------------------------
     # Sheet 5: 全图工程自检报告

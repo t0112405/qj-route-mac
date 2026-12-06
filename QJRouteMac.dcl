@@ -558,9 +558,22 @@ qj_link_dlg : dialog {
         edit_limit = 10;
       }
     }
+    : row {
+      : popup_list {
+        key = "pop_amp_env";
+        label = "敷设工况:";
+        edit_width = 30;
+      }
+      : edit_box {
+        key = "ed_klay";
+        label = "校正系数K:";
+        edit_width = 6;
+        edit_limit = 10;
+      }
+    }
     : text {
       key = "txt_elec_calc";
-      label = "计算功率 Pc = 0.0 kW | 计算电流 Ic = 0.0 A | 载流量校核: -";
+      label = "计算功率 Pc = 0.0 kW | 计算电流 Ic = 0.0 A | 有效载流 Iz' = -";
     }
   }
   : boxed_column {
@@ -579,20 +592,27 @@ qj_link_dlg : dialog {
 }
 
 qj_amp_dlg : dialog {
-  label = "国标电缆载流量参考与智能选型表 (GB/T 16895)";
-  : text {
-    key = "txt_amp_ic";
-    label = "当前计算电流 Ic = 0.0 A | 请双击或选中后点确定回填规格";
+  label = "国标电缆载流量参考与智能选型表 (GB/T 16895.6-2014 / GB/T 31840.1)";
+  : row {
+    : text {
+      key = "txt_amp_ic";
+      label = "当前计算电流 Ic = 0.0 A | 敷设系数 K = 0.76";
+    }
+    : popup_list {
+      key = "pop_amp_cat";
+      label = "系列筛选:";
+      edit_width = 22;
+    }
   }
   : list_box {
     key = "lst_amp";
-    width = 76;
+    width = 84;
     height = 16;
     fixed_width_font = true;
   }
   : text {
     key = "txt_amp_note";
-    label = "说明: 铜芯交联聚乙烯电缆 (25~30°C 空气/桥架 vs 直埋/穿管折减)，铝芯按 0.78 折算";
+    label = "依据: GB/T 16895.6-2014 表B.52.5/B.52.12(XLPE 90℃ 3载流芯)及表B.52.14~20；铝合金 GB/T 31840.1 (×0.78)";
   }
   ok_cancel;
 }
