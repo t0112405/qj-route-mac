@@ -203,6 +203,79 @@
 (if (null *QJ-CAB-OD*)      (setq *QJ-CAB-OD*      46.5))
 (if (null *QJ-CAB-VIA*)     (setq *QJ-CAB-VIA*     nil))
 (if (null *QJ-CAB-TRACE*)   (setq *QJ-CAB-TRACE*   T))
+(if (null *QJ-CAB-KW*)      (setq *QJ-CAB-KW*      0.0))
+
+;; 解析电缆型号的主芯数、截面积(mm2)与铝芯标记 -> (list cores sec is-al)
+(defun qj:parse-spec-cores-sec (spec / s u i n ch c-str s-str cores sec is-al x-pos)
+  (setq s (strcase (qj:trim (if spec spec "")))
+        is-al (or (qj:str-find s "YJLV") (qj:str-find s "VLV") (qj:str-find s "BLV"))
+        cores 4 sec 25.0 x-pos nil n (strlen s) i 1)
+  (while (<= i n)
+    (setq ch (substr s i 1))
+    (if (and (or (= ch "X") (= ch "*"))
+             (> i 1) (< i n)
+             (<= (ascii (substr s (1- i) 1)) 57) (>= (ascii (substr s (1- i) 1)) 48)
+             (<= (ascii (substr s (1+ i) 1)) 57) (>= (ascii (substr s (1+ i) 1)) 48))
+      (if (null x-pos) (setq x-pos i))
+    )
+    (setq i (1+ i))
+  )
+  (if x-pos
+    (progn
+      (setq i (1- x-pos) c-str "")
+      (while (and (>= i 1) (<= (ascii (substr s i 1)) 57) (>= (ascii (substr s i 1)) 48))
+        (setq c-str (strcat (substr s i 1) c-str) i (1- i))
+      )
+      (setq i (1+ x-pos) s-str "")
+      (while (and (<= i n)
+                  (or (= (substr s i 1) ".")
+                      (and (<= (ascii (substr s i 1)) 57) (>= (ascii (substr s i 1)) 48))))
+        (setq s-str (strcat s-str (substr s i 1)) i (1+ i))
+      )
+      (if (/= c-str "") (setq cores (max 1 (atoi c-str))))
+      (if (/= s-str "") (setq sec (max 1.0 (atof s-str))))
+    )
+  )
+  (list cores sec is-al)
+)
+
+;; 国标电压降计算 ΔU% (含导体电阻 R0*cosφ 与交流感抗 X0*sinφ，与伴生工作台算法 100% 一致)
+(defun qj:calc-vdrop-pct (spec sys len-m cnt kw / m cores sec is-al n-par rho r0 x0-km x0 pf sin-phi su u i-load du)
+  (if (or (null kw) (<= kw 0.0) (<= len-m 0.0))
+    nil
+    (progn
+      (setq m      (qj:parse-spec-cores-sec spec)
+            cores  (nth 0 m) sec (nth 1 m) is-al (nth 2 m)
+            n-par  (float (max 1 cnt))
+            pf     0.85
+            sin-phi (sqrt (max 0.0 (- 1.0 (* pf pf))))
+            rho    (if is-al 0.030 0.0185)
+            r0     (/ (/ rho (max 1.0 sec)) n-par)
+            x0-km  (cond ((<= sec 16.0) 0.085) ((<= sec 70.0) 0.080) (T 0.075))
+            x0     (/ (* x0-km 0.001) n-par)
+            su     (strcase (if sys sys "P")))
+      (cond
+        ((= su "DC")
+         (setq u 1000.0 i-load (/ (* kw 1000.0) u)
+               du (* 2.0 i-load len-m r0))
+         (* 100.0 (/ du u)))
+        ((and (<= cores 3) (<= kw 10.0))
+         (setq u 220.0 i-load (/ (* kw 1000.0) (* u pf))
+               du (* 2.0 i-load len-m (+ (* r0 pf) (* x0 sin-phi))))
+         (* 100.0 (/ du u)))
+        (T
+         (setq u 380.0 i-load (/ (* kw 1000.0) (* 1.7320508 u pf))
+               du (* 1.7320508 i-load len-m (+ (* r0 pf) (* x0 sin-phi))))
+         (* 100.0 (/ du u)))
+      )
+    )
+  )
+)
+
+;; 辅助: 刷新当前对话框底部最终参数摘要行
+(defun qj:set-dlg-summary (msg)
+  (set_tile "txt_summary" (strcat "最终参数: " msg))
+)
 
 ;; 表格导出记忆
 (if (null *QJ-TBL-MODE*)    (setq *QJ-TBL-MODE*    "DET"))
@@ -390,7 +463,7 @@
     (if (and msg (not (member msg '("Function cancelled" "quit / exit abort"))))
       (princ (strcat "\n[QJRouteMac 错误] " msg))
     )
-    (qj:end-tx)
+    (qj:end-tx-impl T)
     (princ)
   )
   st
@@ -403,7 +476,7 @@
   (setq *QJ-PREVIEW-ENTS* nil)
 )
 
-(defun qj:end-tx (/ st)
+(defun qj:end-tx-impl (in-err-p / st)
   (setq *QJ-DEFER-TOPMOST* nil *QJ-TOPMOST-QUEUE* nil)
   (qj:clear-preview)
   (if *QJ-TX-STATE*
@@ -411,8 +484,18 @@
       (setq st *QJ-TX-STATE*)
       (setq *QJ-TX-STATE* nil)
       (setvar "CMDECHO" 0)
-      (if (> (getvar "CMDACTIVE") 0) (command))
-      (command "_.UNDO" "_End")
+      (if in-err-p
+        (if (member (type command-s) '(SUBR EXRXSUBR))
+          (progn
+            (if (> (getvar "CMDACTIVE") 0) (command-s))
+            (command-s "_.UNDO" "_End")
+          )
+        )
+        (progn
+          (if (> (getvar "CMDACTIVE") 0) (command))
+          (command "_.UNDO" "_End")
+        )
+      )
       (if (nth 3 st) (setvar "ORTHOMODE" (nth 3 st)))
       (if (and (nth 2 st) (tblsearch "LAYER" (nth 2 st))) (setvar "CLAYER" (nth 2 st)))
       (if (nth 1 st) (setvar "OSMODE" (nth 1 st)))
@@ -425,6 +508,10 @@
       (setq *QJ-OLD-ERR* nil)
     )
   )
+)
+
+(defun qj:end-tx ()
+  (qj:end-tx-impl nil)
 )
 
 (defun qj:drain-cmd (max-n / k)
@@ -1693,21 +1780,26 @@
             *QJ-TMP-TG-LAB* *QJ-TRAY-AUTOLAB*
             *QJ-TMP-POP-SYS* (if sys-idx sys-idx 0)
             *QJ-TMP-POP-TT*  (if tt-idx tt-idx 0))
-      (action_tile "pop_sys"   "(setq *QJ-TMP-POP-SYS* (atoi $value))")
-      (action_tile "pop_ttype" "(setq *QJ-TMP-POP-TT* (atoi $value))")
-      (action_tile "tg_label"  "(setq *QJ-TMP-TG-LAB* (= $value \"1\"))")
-      (action_tile "rb_al_c" "(if (= $value \"1\") (setq *QJ-TMP-ALIGN* \"C\"))")
-      (action_tile "rb_al_l" "(if (= $value \"1\") (setq *QJ-TMP-ALIGN* \"L\"))")
-      (action_tile "rb_al_r" "(if (= $value \"1\") (setq *QJ-TMP-ALIGN* \"R\"))")
-      (action_tile "rb_bd_m" "(if (= $value \"1\") (setq *QJ-TMP-BEND* \"M\"))")
-      (action_tile "rb_bd_a" "(if (= $value \"1\") (setq *QJ-TMP-BEND* \"A\"))")
+      (action_tile "pop_sys"   "(progn (setq *QJ-TMP-POP-SYS* (atoi $value)) (qj:set-dlg-summary (strcat (car (nth *QJ-TMP-POP-SYS* *QJ-SYS-LIST*)) \"-\" (car (nth *QJ-TMP-POP-TT* *QJ-TTYPE-LIST*)) \" \" (get_tile \"ed_w\") \"x\" (get_tile \"ed_h\") \" | 基准=\" *QJ-TMP-ALIGN* \" | 弯头=\" *QJ-TMP-BEND* \" | 标注=\" (if *QJ-TMP-TG-LAB* \"开\" \"关\"))))")
+      (action_tile "pop_ttype" "(progn (setq *QJ-TMP-POP-TT* (atoi $value)) (qj:set-dlg-summary (strcat (car (nth *QJ-TMP-POP-SYS* *QJ-SYS-LIST*)) \"-\" (car (nth *QJ-TMP-POP-TT* *QJ-TTYPE-LIST*)) \" \" (get_tile \"ed_w\") \"x\" (get_tile \"ed_h\") \" | 基准=\" *QJ-TMP-ALIGN* \" | 弯头=\" *QJ-TMP-BEND* \" | 标注=\" (if *QJ-TMP-TG-LAB* \"开\" \"关\"))))")
+      (action_tile "tg_label"  "(progn (setq *QJ-TMP-TG-LAB* (= $value \"1\")) (qj:set-dlg-summary (strcat (car (nth *QJ-TMP-POP-SYS* *QJ-SYS-LIST*)) \"-\" (car (nth *QJ-TMP-POP-TT* *QJ-TTYPE-LIST*)) \" \" (get_tile \"ed_w\") \"x\" (get_tile \"ed_h\") \" | 基准=\" *QJ-TMP-ALIGN* \" | 弯头=\" *QJ-TMP-BEND* \" | 标注=\" (if *QJ-TMP-TG-LAB* \"开\" \"关\"))))")
+      (action_tile "rb_al_c" "(if (= $value \"1\") (progn (setq *QJ-TMP-ALIGN* \"C\") (qj:set-dlg-summary (strcat \"基准=中心线 | 弯头=\" *QJ-TMP-BEND* \" | 标注=\" (if *QJ-TMP-TG-LAB* \"开\" \"关\")))))")
+      (action_tile "rb_al_l" "(if (= $value \"1\") (progn (setq *QJ-TMP-ALIGN* \"L\") (qj:set-dlg-summary (strcat \"基准=左边线 | 弯头=\" *QJ-TMP-BEND* \" | 标注=\" (if *QJ-TMP-TG-LAB* \"开\" \"关\")))))")
+      (action_tile "rb_al_r" "(if (= $value \"1\") (progn (setq *QJ-TMP-ALIGN* \"R\") (qj:set-dlg-summary (strcat \"基准=右边线 | 弯头=\" *QJ-TMP-BEND* \" | 标注=\" (if *QJ-TMP-TG-LAB* \"开\" \"关\")))))")
+      (action_tile "rb_bd_m" "(if (= $value \"1\") (progn (setq *QJ-TMP-BEND* \"M\") (qj:set-dlg-summary (strcat \"基准=\" *QJ-TMP-ALIGN* \" | 弯头=45度斜切 | 标注=\" (if *QJ-TMP-TG-LAB* \"开\" \"关\")))))")
+      (action_tile "rb_bd_a" "(if (= $value \"1\") (progn (setq *QJ-TMP-BEND* \"A\") (qj:set-dlg-summary (strcat \"基准=\" *QJ-TMP-ALIGN* \" | 弯头=圆弧 | 标注=\" (if *QJ-TMP-TG-LAB* \"开\" \"关\")))))")
+      (qj:set-dlg-summary (strcat *QJ-TRAY-SYS* "-" *QJ-TRAY-TYPE* " " (qj:fmt *QJ-TRAY-W* 0) "x" (qj:fmt *QJ-TRAY-H* 0)
+                                  " | 基准=" (cond ((= *QJ-TRAY-ALIGN* "L") "左边线") ((= *QJ-TRAY-ALIGN* "R") "右边线") (T "中心线"))
+                                  " | 弯头=" (if (= *QJ-TRAY-BEND* "A") "圆弧" "45度斜切")
+                                  " | 标注=" (if *QJ-TRAY-AUTOLAB* "开" "关")))
 
       (action_tile "pop_preset"
         "(progn
            (setq _p (nth (atoi $value) *QJ-TRAY-PRESETS*))
            (if (cadr _p)
              (progn (set_tile \"ed_w\" (qj:fmt (cadr _p) 0))
-                    (set_tile \"ed_h\" (qj:fmt (caddr _p) 0)))))")
+                    (set_tile \"ed_h\" (qj:fmt (caddr _p) 0))
+                    (qj:set-dlg-summary (strcat (car (nth *QJ-TMP-POP-SYS* *QJ-SYS-LIST*)) \"-\" (car (nth *QJ-TMP-POP-TT* *QJ-TTYPE-LIST*)) \" \" (qj:fmt (cadr _p) 0) \"x\" (qj:fmt (caddr _p) 0) \" | 基准=\" *QJ-TMP-ALIGN* \" | 弯头=\" *QJ-TMP-BEND*)))))")
       (action_tile "ed_el1" "(set_tile \"ed_el2\" $value)")
       (action_tile "accept"
         "(progn
@@ -1727,6 +1819,14 @@
     )
   )
   (if dcl-id (unload_dialog dcl-id))
+  (if ok
+    (princ (strcat "\n[桥架参数确认] " *QJ-TRAY-SYS* "-" *QJ-TRAY-TYPE* " " (qj:fmt *QJ-TRAY-W* 0) "x" (qj:fmt *QJ-TRAY-H* 0)
+                   " | EL" (qj:fmt-el *QJ-TRAY-EL1*) "->" (qj:fmt-el *QJ-TRAY-EL2*)
+                   " | Zone=" *QJ-TRAY-ZONE*
+                   " | 基准=" (cond ((= *QJ-TRAY-ALIGN* "L") "左边线") ((= *QJ-TRAY-ALIGN* "R") "右边线") (T "中心线"))
+                   " | 弯头=" (if (= *QJ-TRAY-BEND* "A") "圆弧" "45度斜切")
+                   " | 自动标注=" (if *QJ-TRAY-AUTOLAB* "开" "关")))
+  )
   ok
 )
 
@@ -1759,18 +1859,22 @@
       (setq *QJ-TMP-ALIGN* *QJ-TR-ALIGN*
             *QJ-TMP-TG-LAB* *QJ-TR-AUTOLAB*
             *QJ-TMP-POP-SYS* (if sidx sidx 0))
-      (action_tile "pop_sys"  "(setq *QJ-TMP-POP-SYS* (atoi $value))")
-      (action_tile "tg_label" "(setq *QJ-TMP-TG-LAB* (= $value \"1\"))")
-      (action_tile "rb_al_c" "(if (= $value \"1\") (setq *QJ-TMP-ALIGN* \"C\"))")
-      (action_tile "rb_al_l" "(if (= $value \"1\") (setq *QJ-TMP-ALIGN* \"L\"))")
-      (action_tile "rb_al_r" "(if (= $value \"1\") (setq *QJ-TMP-ALIGN* \"R\"))")
+      (action_tile "pop_sys"  "(progn (setq *QJ-TMP-POP-SYS* (atoi $value)) (qj:set-dlg-summary (strcat \"系统=\" (car (nth *QJ-TMP-POP-SYS* *QJ-SYS-ALL-LIST*)) \" | \" (get_tile \"ed_w\") \"x\" (get_tile \"ed_h\") \" | 基准=\" *QJ-TMP-ALIGN*)))")
+      (action_tile "tg_label" "(progn (setq *QJ-TMP-TG-LAB* (= $value \"1\")) (qj:set-dlg-summary (strcat \"标注=\" (if *QJ-TMP-TG-LAB* \"开\" \"关\") \" | 基准=\" *QJ-TMP-ALIGN*)))")
+      (action_tile "rb_al_c" "(if (= $value \"1\") (progn (setq *QJ-TMP-ALIGN* \"C\") (qj:set-dlg-summary (strcat \"基准=中心线 | 标注=\" (if *QJ-TMP-TG-LAB* \"开\" \"关\")))))")
+      (action_tile "rb_al_l" "(if (= $value \"1\") (progn (setq *QJ-TMP-ALIGN* \"L\") (qj:set-dlg-summary (strcat \"基准=左边线 | 标注=\" (if *QJ-TMP-TG-LAB* \"开\" \"关\")))))")
+      (action_tile "rb_al_r" "(if (= $value \"1\") (progn (setq *QJ-TMP-ALIGN* \"R\") (qj:set-dlg-summary (strcat \"基准=右边线 | 标注=\" (if *QJ-TMP-TG-LAB* \"开\" \"关\")))))")
+      (qj:set-dlg-summary (strcat *QJ-TR-SYS* " " (qj:fmt *QJ-TR-W* 0) "x" (qj:fmt *QJ-TR-H* 0)
+                                  " | 基准=" (cond ((= *QJ-TR-ALIGN* "L") "左边线") ((= *QJ-TR-ALIGN* "R") "右边线") (T "中心线"))
+                                  " | 标注=" (if *QJ-TR-AUTOLAB* "开" "关")))
 
       (action_tile "pop_preset"
         "(progn
            (setq _p (nth (atoi $value) *QJ-TRENCH-PRESETS*))
            (if (cadr _p)
              (progn (set_tile \"ed_w\" (qj:fmt (cadr _p) 0))
-                    (set_tile \"ed_h\" (qj:fmt (caddr _p) 0)))))")
+                    (set_tile \"ed_h\" (qj:fmt (caddr _p) 0))
+                    (qj:set-dlg-summary (strcat (car (nth *QJ-TMP-POP-SYS* *QJ-SYS-ALL-LIST*)) \" \" (qj:fmt (cadr _p) 0) \"x\" (qj:fmt (caddr _p) 0) \" | 基准=\" *QJ-TMP-ALIGN*)))))")
       (action_tile "ed_el1" "(set_tile \"ed_el2\" $value)")
       (action_tile "accept"
         "(progn
@@ -1789,6 +1893,13 @@
     )
   )
   (if dcl-id (unload_dialog dcl-id))
+  (if ok
+    (princ (strcat "\n[电缆沟参数确认] " *QJ-TR-SYS* " " (qj:fmt *QJ-TR-W* 0) "x" (qj:fmt *QJ-TR-H* 0)
+                   " (" (itoa *QJ-TR-TIERS*) "层支架) | EL" (qj:fmt-el *QJ-TR-EL1*)
+                   " | Zone=" *QJ-TR-ZONE*
+                   " | 基准=" (cond ((= *QJ-TR-ALIGN* "L") "左边线") ((= *QJ-TR-ALIGN* "R") "右边线") (T "中心线"))
+                   " | 自动标注=" (if *QJ-TR-AUTOLAB* "开" "关")))
+  )
   ok
 )
 
@@ -1815,7 +1926,8 @@
       (set_tile "ed_extra" (qj:fmt *QJ-WELL-EXTRA* 2))
       (set_tile "ed_zone" *QJ-WELL-ZONE*)
       (setq *QJ-TMP-POP-SYS* (if sidx sidx 0))
-      (action_tile "pop_sys" "(setq *QJ-TMP-POP-SYS* (atoi $value))")
+      (qj:set-dlg-summary (strcat *QJ-WELL-ID* " (" (qj:fmt *QJ-WELL-W* 0) "x" (qj:fmt *QJ-WELL-L* 0) "x" (qj:fmt *QJ-WELL-H* 0) ") | 系统=" *QJ-WELL-SYS* " | 盘留=" (qj:fmt *QJ-WELL-EXTRA* 2) "m"))
+      (action_tile "pop_sys" "(progn (setq *QJ-TMP-POP-SYS* (atoi $value)) (qj:set-dlg-summary (strcat (get_tile \"ed_wid\") \" (\" (get_tile \"ed_ww\") \"x\" (get_tile \"ed_wl\") \"x\" (get_tile \"ed_wh\") \") | 系统=\" (car (nth *QJ-TMP-POP-SYS* *QJ-SYS-ALL-LIST*)))))")
 
       (action_tile "pop_wpreset"
         "(progn
@@ -1825,7 +1937,8 @@
                (set_tile \"ed_ww\" (qj:fmt (nth 1 _wp) 0))
                (set_tile \"ed_wl\" (qj:fmt (nth 2 _wp) 0))
                (set_tile \"ed_wh\" (qj:fmt (nth 3 _wp) 0))
-               (set_tile \"ed_extra\" (qj:fmt (nth 4 _wp) 2)))))")
+               (set_tile \"ed_extra\" (qj:fmt (nth 4 _wp) 2))
+               (qj:set-dlg-summary (strcat (get_tile \"ed_wid\") \" (\" (qj:fmt (nth 1 _wp) 0) \"x\" (qj:fmt (nth 2 _wp) 0) \"x\" (qj:fmt (nth 3 _wp) 0) \") | 盘留=\" (qj:fmt (nth 4 _wp) 2) \"m\")))))")
       (action_tile "accept"
         "(progn
            (setq *QJ-WELL-ID*    (qj:trim (get_tile \"ed_wid\"))
@@ -1843,6 +1956,10 @@
     )
   )
   (if dcl-id (unload_dialog dcl-id))
+  (if ok
+    (princ (strcat "\n[电缆井参数确认] " *QJ-WELL-ID* " (" (qj:fmt *QJ-WELL-W* 0) "x" (qj:fmt *QJ-WELL-L* 0) "x" (qj:fmt *QJ-WELL-H* 0)
+                   ") | 系统=" *QJ-WELL-SYS* " | EL" (qj:fmt-el *QJ-WELL-EL*) " | 盘留=" (qj:fmt *QJ-WELL-EXTRA* 2) "m | Zone=" *QJ-WELL-ZONE*))
+  )
   ok
 )
 
@@ -1871,10 +1988,11 @@
             *QJ-TMP-POP-MAT* (if mat-idx mat-idx 0)
             *QJ-TMP-POP-DN*  (if dn-idx dn-idx 4)
             *QJ-TMP-POP-LAY* (if lay-idx lay-idx 0))
-      (action_tile "pop_sys"  "(setq *QJ-TMP-POP-SYS* (atoi $value))")
-      (action_tile "pop_mat"  "(setq *QJ-TMP-POP-MAT* (atoi $value))")
-      (action_tile "pop_dn"   "(setq *QJ-TMP-POP-DN*  (atoi $value))")
-      (action_tile "tg_label" "(setq *QJ-TMP-TG-LAB*  (= $value \"1\"))")
+      (qj:set-dlg-summary (strcat *QJ-PIPE-SYS* " | " (itoa *QJ-PIPE-CNT*) "x" *QJ-PIPE-MAT* (qj:fmt *QJ-PIPE-DN* 0) "-" *QJ-PIPE-LAY* " | 标注=" (if *QJ-PIPE-AUTOLAB* "开" "关")))
+      (action_tile "pop_sys"  "(progn (setq *QJ-TMP-POP-SYS* (atoi $value)) (qj:set-dlg-summary (strcat (car (nth *QJ-TMP-POP-SYS* *QJ-SYS-LIST*)) \" | \" (get_tile \"ed_cnt\") \"x\" (car (nth *QJ-TMP-POP-MAT* *QJ-MAT-LIST*)) (qj:fmt (nth *QJ-TMP-POP-DN* *QJ-DN-LIST*) 0) \"-\" (car (nth *QJ-TMP-POP-LAY* *QJ-LAY-LIST*)) \" | 标注=\" (if *QJ-TMP-TG-LAB* \"开\" \"关\"))))")
+      (action_tile "pop_mat"  "(progn (setq *QJ-TMP-POP-MAT* (atoi $value)) (qj:set-dlg-summary (strcat (car (nth *QJ-TMP-POP-SYS* *QJ-SYS-LIST*)) \" | \" (get_tile \"ed_cnt\") \"x\" (car (nth *QJ-TMP-POP-MAT* *QJ-MAT-LIST*)) (qj:fmt (nth *QJ-TMP-POP-DN* *QJ-DN-LIST*) 0) \"-\" (car (nth *QJ-TMP-POP-LAY* *QJ-LAY-LIST*)) \" | 标注=\" (if *QJ-TMP-TG-LAB* \"开\" \"关\"))))")
+      (action_tile "pop_dn"   "(progn (setq *QJ-TMP-POP-DN*  (atoi $value)) (qj:set-dlg-summary (strcat (car (nth *QJ-TMP-POP-SYS* *QJ-SYS-LIST*)) \" | \" (get_tile \"ed_cnt\") \"x\" (car (nth *QJ-TMP-POP-MAT* *QJ-MAT-LIST*)) (qj:fmt (nth *QJ-TMP-POP-DN* *QJ-DN-LIST*) 0) \"-\" (car (nth *QJ-TMP-POP-LAY* *QJ-LAY-LIST*)) \" | 标注=\" (if *QJ-TMP-TG-LAB* \"开\" \"关\"))))")
+      (action_tile "tg_label" "(progn (setq *QJ-TMP-TG-LAB*  (= $value \"1\")) (qj:set-dlg-summary (strcat (car (nth *QJ-TMP-POP-SYS* *QJ-SYS-LIST*)) \" | \" (get_tile \"ed_cnt\") \"x\" (car (nth *QJ-TMP-POP-MAT* *QJ-MAT-LIST*)) (qj:fmt (nth *QJ-TMP-POP-DN* *QJ-DN-LIST*) 0) \"-\" (car (nth *QJ-TMP-POP-LAY* *QJ-LAY-LIST*)) \" | 标注=\" (if *QJ-TMP-TG-LAB* \"开\" \"关\"))))")
 
       (action_tile "pop_lay"
         "(progn
@@ -1882,7 +2000,8 @@
                  _l (nth *QJ-TMP-POP-LAY* *QJ-LAY-LIST*))
            (set_tile \"ed_el1\" (qj:fmt (nth 3 _l) 2))
            (set_tile \"ed_el2\" (qj:fmt (nth 3 _l) 2))
-           (set_tile \"ed_rk\"  (qj:fmt (nth 4 _l) 1)))")
+           (set_tile \"ed_rk\"  (qj:fmt (nth 4 _l) 1))
+           (qj:set-dlg-summary (strcat (car (nth *QJ-TMP-POP-SYS* *QJ-SYS-LIST*)) \" | \" (get_tile \"ed_cnt\") \"x\" (car (nth *QJ-TMP-POP-MAT* *QJ-MAT-LIST*)) (qj:fmt (nth *QJ-TMP-POP-DN* *QJ-DN-LIST*) 0) \"-\" (car _l) \" | 标注=\" (if *QJ-TMP-TG-LAB* \"开\" \"关\"))))")
       (action_tile "ed_el1" "(set_tile \"ed_el2\" $value)")
       (action_tile "accept"
         "(progn
@@ -1902,6 +2021,11 @@
     )
   )
   (if dcl-id (unload_dialog dcl-id))
+  (if ok
+    (princ (strcat "\n[埋管参数确认] " *QJ-PIPE-SYS* " | " (itoa *QJ-PIPE-CNT*) "x" *QJ-PIPE-MAT* (qj:fmt *QJ-PIPE-DN* 0)
+                   "-" *QJ-PIPE-LAY* " | EL" (qj:fmt-el *QJ-PIPE-EL1*) " | Zone=" *QJ-PIPE-ZONE*
+                   " | 自动标注=" (if *QJ-PIPE-AUTOLAB* "开" "关")))
+  )
   ok
 )
 
@@ -1925,9 +2049,10 @@
       (set_tile "rb_en_sid" (if (= *QJ-EQ-ENTRY* "SID") "1" "0"))
       (setq *QJ-TMP-ENTRY* *QJ-EQ-ENTRY*
             *QJ-TMP-POP-EQ* (if idx idx 2))
-      (action_tile "rb_en_bot" "(if (= $value \"1\") (setq *QJ-TMP-ENTRY* \"BOT\"))")
-      (action_tile "rb_en_top" "(if (= $value \"1\") (setq *QJ-TMP-ENTRY* \"TOP\"))")
-      (action_tile "rb_en_sid" "(if (= $value \"1\") (setq *QJ-TMP-ENTRY* \"SID\"))")
+      (qj:set-dlg-summary (strcat *QJ-EQ-TAG* " | " *QJ-EQ-NAME* " | EL" (qj:fmt-el *QJ-EQ-EL*) " | 进线=" *QJ-EQ-ENTRY*))
+      (action_tile "rb_en_bot" "(if (= $value \"1\") (progn (setq *QJ-TMP-ENTRY* \"BOT\") (qj:set-dlg-summary (strcat (get_tile \"ed_tag\") \" | 进线=下进下出\"))))")
+      (action_tile "rb_en_top" "(if (= $value \"1\") (progn (setq *QJ-TMP-ENTRY* \"TOP\") (qj:set-dlg-summary (strcat (get_tile \"ed_tag\") \" | 进线=上进上出\"))))")
+      (action_tile "rb_en_sid" "(if (= $value \"1\") (progn (setq *QJ-TMP-ENTRY* \"SID\") (qj:set-dlg-summary (strcat (get_tile \"ed_tag\") \" | 进线=侧进侧出\"))))")
 
       (action_tile "pop_eqtype"
         "(progn
@@ -1971,6 +2096,10 @@
     )
   )
   (if dcl-id (unload_dialog dcl-id))
+  (if ok
+    (princ (strcat "\n[设备参数确认] " *QJ-EQ-TAG* " (" *QJ-EQ-TYPE* " " *QJ-EQ-NAME* ") | EL" (qj:fmt-el *QJ-EQ-EL*)
+                   " | 预留=" (qj:fmt *QJ-EQ-RES* 2) "m | Zone=" *QJ-EQ-ZONE* " | 进线=" *QJ-EQ-ENTRY*))
+  )
   ok
 )
 
@@ -2027,14 +2156,16 @@
          (set_tile "txt_hint" "过线盒: 同标高节点，主要计入附加盘留长度。"))
       )
 
-      (action_tile "pop_sys"  "(setq *QJ-TMP-POP-NSYS* (atoi $value))")
-      (action_tile "pop_feed" "(setq *QJ-TMP-POP-FEED* (atoi $value))")
+      (qj:set-dlg-summary (strcat *QJ-NODE-TYPE* " " *QJ-NODE-PORTAL* " | " *QJ-NODE-ZONE* " x" (itoa (max 1 *QJ-NODE-REPCNT*)) " | 竖桥=" (qj:fmt *QJ-NODE-VTW* 0) "x" (qj:fmt *QJ-NODE-VTH* 0)))
+      (action_tile "pop_sys"  "(progn (setq *QJ-TMP-POP-NSYS* (atoi $value)) (qj:set-dlg-summary (strcat (car (nth *QJ-TMP-POP-NT* *QJ-NODE-TEMPLATES*)) \" \" (get_tile \"ed_portal\") \" | 系统=\" (car (nth *QJ-TMP-POP-NSYS* *QJ-SYS-ALL-LIST*)))))")
+      (action_tile "pop_feed" "(progn (setq *QJ-TMP-POP-FEED* (atoi $value)) (qj:set-dlg-summary (strcat (get_tile \"ed_portal\") \" | 配电=\" (car (nth *QJ-TMP-POP-FEED* *QJ-FEED-LIST*)) \" | 复倍数=\" (get_tile \"ed_rep_cnt\"))))")
       (action_tile "pop_vtray"
         "(progn
            (setq _vp (nth (atoi $value) *QJ-VTRAY-PRESETS*))
            (if (cadr _vp)
              (progn (set_tile \"ed_vtw\" (qj:fmt (cadr _vp) 0))
-                    (set_tile \"ed_vth\" (qj:fmt (caddr _vp) 0)))))")
+                    (set_tile \"ed_vth\" (qj:fmt (caddr _vp) 0))
+                    (qj:set-dlg-summary (strcat (get_tile \"ed_portal\") \" | 竖向桥架=\" (qj:fmt (cadr _vp) 0) \"x\" (qj:fmt (caddr _vp) 0))))))")
       (action_tile "pop_ntype"
         "(progn
            (setq *QJ-TMP-POP-NT* (atoi $value)
@@ -2078,6 +2209,14 @@
     )
   )
   (if dcl-id (unload_dialog dcl-id))
+  (if ok
+    (princ (strcat "\n[节点参数确认] " *QJ-NODE-TYPE* " " *QJ-NODE-PORTAL* " | 系统=" *QJ-NODE-SYS*
+                   " | EL" (qj:fmt-el *QJ-NODE-EL1*) " | Zone=" *QJ-NODE-ZONE*
+                   (if (= *QJ-NODE-TYPE* "RISER")
+                     (strcat " | 步距=" (qj:fmt *QJ-NODE-STEP* 2) "m | 复倍数=" (itoa *QJ-NODE-REPCNT*)
+                             " | 配电=" *QJ-NODE-FEED* " | 竖向桥架=" (qj:fmt *QJ-NODE-VTW* 0) "x" (qj:fmt *QJ-NODE-VTH* 0))
+                     (strcat " -> EL" (qj:fmt-el *QJ-NODE-EL2*) " | 盘留=" (qj:fmt *QJ-NODE-EXTRA* 2) "m"))))
+  )
   ok
 )
 
@@ -2100,19 +2239,22 @@
       (set_tile "ed_spec" *QJ-CAB-SPEC*)
       (set_tile "ed_n" (itoa *QJ-CAB-N*))
       (set_tile "ed_od" (qj:fmt *QJ-CAB-OD* 1))
+      (set_tile "ed_kw" (qj:fmt *QJ-CAB-KW* 1))
       (set_tile "tg_via" (if *QJ-CAB-VIA* "1" "0"))
       (set_tile "tg_trace" (if *QJ-CAB-TRACE* "1" "0"))
       (setq *QJ-TMP-TG-VIA*   *QJ-CAB-VIA*
             *QJ-TMP-TG-TRACE* *QJ-CAB-TRACE*
             *QJ-TMP-POP-SYS*  (if sidx sidx 0))
-      (action_tile "tg_via"   "(setq *QJ-TMP-TG-VIA*   (= $value \"1\"))")
-      (action_tile "tg_trace" "(setq *QJ-TMP-TG-TRACE* (= $value \"1\"))")
+      (qj:set-dlg-summary (strcat *QJ-CAB-ID* " | " (itoa *QJ-CAB-N*) "x(" *QJ-CAB-SPEC* ") | P=" (qj:fmt *QJ-CAB-KW* 1) "kW | 高亮=" (if *QJ-CAB-TRACE* "开" "关")))
+      (action_tile "tg_via"   "(progn (setq *QJ-TMP-TG-VIA*   (= $value \"1\")) (qj:set-dlg-summary (strcat (get_tile \"ed_cid\") \" | 必经点=\" (if *QJ-TMP-TG-VIA* \"开\" \"关\") \" | 高亮=\" (if *QJ-TMP-TG-TRACE* \"开\" \"关\"))))")
+      (action_tile "tg_trace" "(progn (setq *QJ-TMP-TG-TRACE* (= $value \"1\")) (qj:set-dlg-summary (strcat (get_tile \"ed_cid\") \" | 必经点=\" (if *QJ-TMP-TG-VIA* \"开\" \"关\") \" | 高亮=\" (if *QJ-TMP-TG-TRACE* \"开\" \"关\"))))")
 
       (action_tile "pop_sys"
         "(progn
            (setq *QJ-TMP-POP-SYS* (atoi $value)
                  _sc (car (nth *QJ-TMP-POP-SYS* *QJ-SYS-LIST*)))
-           (set_tile \"ed_cid\" (qj:next-cable-id _sc)))")
+           (set_tile \"ed_cid\" (qj:next-cable-id _sc))
+           (qj:set-dlg-summary (strcat (qj:next-cable-id _sc) \" | 系统=\" _sc \" | \" (get_tile \"ed_n\") \"x(\" (get_tile \"ed_spec\") \")\")))")
       (action_tile "pop_spec"
         "(progn
            (setq _c (nth (atoi $value) *QJ-CABLE-CATALOG*))
@@ -2125,7 +2267,8 @@
                  (progn
                    (setq *QJ-TMP-POP-SYS* _si)
                    (set_tile \"pop_sys\" (itoa _si))
-                   (set_tile \"ed_cid\" (qj:next-cable-id (caddr _c))))))))")
+                   (set_tile \"ed_cid\" (qj:next-cable-id (caddr _c)))))
+               (qj:set-dlg-summary (strcat (get_tile \"ed_cid\") \" | \" (get_tile \"ed_n\") \"x(\" (car _c) \") OD=\" (qj:fmt (cadr _c) 1))))))")
       (action_tile "ed_spec"
         "(set_tile \"ed_od\" (qj:fmt (qj:lookup-cable-od $value) 1))")
       (action_tile "accept"
@@ -2135,6 +2278,7 @@
                  *QJ-CAB-SPEC*  (qj:trim (get_tile \"ed_spec\"))
                  *QJ-CAB-N*     (max 1 (qj:parse-int (get_tile \"ed_n\") 1))
                  *QJ-CAB-OD*    (max 2.0 (qj:parse-real (get_tile \"ed_od\") (qj:lookup-cable-od (get_tile \"ed_spec\"))))
+                 *QJ-CAB-KW*    (max 0.0 (qj:parse-real (get_tile \"ed_kw\") 0.0))
                  *QJ-CAB-VIA*   *QJ-TMP-TG-VIA*
                  *QJ-CAB-TRACE* *QJ-TMP-TG-TRACE*)
            (if (= *QJ-CAB-ID* \"\") (setq *QJ-CAB-ID* (qj:next-cable-id *QJ-CAB-SYS*)))
@@ -2143,6 +2287,11 @@
     )
   )
   (if dcl-id (unload_dialog dcl-id))
+  (if ok
+    (princ (strcat "\n[敷设参数确认] " *QJ-CAB-ID* " (" *QJ-CAB-SYS* ") | " (itoa *QJ-CAB-N*) "x(" *QJ-CAB-SPEC*
+                   ") OD=" (qj:fmt *QJ-CAB-OD* 1) "mm | 负荷=" (qj:fmt *QJ-CAB-KW* 1) "kW | 必经点="
+                   (if *QJ-CAB-VIA* "开" "关") " | 高亮=" (if *QJ-CAB-TRACE* "开" "关")))
+  )
   ok
 )
 
@@ -2169,10 +2318,11 @@
             *QJ-TMP-TG-STRICT* *QJ-STRICT-SYS*
             *QJ-TMP-TG-ORTHO*  *QJ-ORTHO-DROP*
             *QJ-TMP-POP-RND*   (if ridx ridx 1))
-      (action_tile "tg_mask"       "(setq *QJ-TMP-TG-MASK*   (= $value \"1\"))")
-      (action_tile "tg_strict"     "(setq *QJ-TMP-TG-STRICT* (= $value \"1\"))")
-      (action_tile "tg_ortho_drop" "(setq *QJ-TMP-TG-ORTHO*  (= $value \"1\"))")
-      (action_tile "pop_round"     "(setq *QJ-TMP-POP-RND*   (atoi $value))")
+      (qj:set-dlg-summary (strcat "1:" (qj:fmt *QJ-SCALE* 0) " | 遮罩=" (if *QJ-LABEL-MASK* "开" "关") " | 严禁跨系统=" (if *QJ-STRICT-SYS* "开" "关") " | 正交引出=" (if *QJ-ORTHO-DROP* "开" "关") " | 取整=" *QJ-ROUND-MODE*))
+      (action_tile "tg_mask"       "(progn (setq *QJ-TMP-TG-MASK*   (= $value \"1\")) (qj:set-dlg-summary (strcat \"遮罩=\" (if *QJ-TMP-TG-MASK* \"开\" \"关\") \" | 严禁跨系统=\" (if *QJ-TMP-TG-STRICT* \"开\" \"关\") \" | 正交引出=\" (if *QJ-TMP-TG-ORTHO* \"开\" \"关\"))))")
+      (action_tile "tg_strict"     "(progn (setq *QJ-TMP-TG-STRICT* (= $value \"1\")) (qj:set-dlg-summary (strcat \"遮罩=\" (if *QJ-TMP-TG-MASK* \"开\" \"关\") \" | 严禁跨系统=\" (if *QJ-TMP-TG-STRICT* \"开\" \"关\") \" | 正交引出=\" (if *QJ-TMP-TG-ORTHO* \"开\" \"关\"))))")
+      (action_tile "tg_ortho_drop" "(progn (setq *QJ-TMP-TG-ORTHO*  (= $value \"1\")) (qj:set-dlg-summary (strcat \"遮罩=\" (if *QJ-TMP-TG-MASK* \"开\" \"关\") \" | 严禁跨系统=\" (if *QJ-TMP-TG-STRICT* \"开\" \"关\") \" | 正交引出=\" (if *QJ-TMP-TG-ORTHO* \"开\" \"关\"))))")
+      (action_tile "pop_round"     "(progn (setq *QJ-TMP-POP-RND*   (atoi $value)) (qj:set-dlg-summary (strcat \"取整=\" (nth *QJ-TMP-POP-RND* '(\"0.1\" \"0.5\" \"1.0\")) \"m | 遮罩=\" (if *QJ-TMP-TG-MASK* \"开\" \"关\"))))")
 
       (action_tile "accept"
         "(progn
@@ -2206,13 +2356,14 @@
       (set_tile "rb_tb_sum" (if (= *QJ-TBL-MODE* "SUM") "1" "0"))
       (set_tile "rb_tb_bom" (if (= *QJ-TBL-MODE* "BOM") "1" "0"))
       (setq *QJ-TMP-TMODE* *QJ-TBL-MODE*)
-      (action_tile "rb_tb_det" "(if (= $value \"1\") (setq *QJ-TMP-TMODE* \"DET\"))")
-      (action_tile "rb_tb_sum" "(if (= $value \"1\") (setq *QJ-TMP-TMODE* \"SUM\"))")
-      (action_tile "rb_tb_bom" "(if (= $value \"1\") (setq *QJ-TMP-TMODE* \"BOM\"))")
+      (qj:set-dlg-summary (strcat "表格类型=" *QJ-TBL-MODE* " | 同步导出快照=" (if *QJ-TBL-EXP* "开" "关")))
+      (action_tile "rb_tb_det" "(if (= $value \"1\") (progn (setq *QJ-TMP-TMODE* \"DET\") (qj:set-dlg-summary (strcat \"表格=电缆清册明细 | 同步导出=\" (if *QJ-TMP-TG-EXP* \"开\" \"关\")))))")
+      (action_tile "rb_tb_sum" "(if (= $value \"1\") (progn (setq *QJ-TMP-TMODE* \"SUM\") (qj:set-dlg-summary (strcat \"表格=型号规格汇总 | 同步导出=\" (if *QJ-TMP-TG-EXP* \"开\" \"关\")))))")
+      (action_tile "rb_tb_bom" "(if (= $value \"1\") (progn (setq *QJ-TMP-TMODE* \"BOM\") (qj:set-dlg-summary (strcat \"表格=桥架管沟工程量 | 同步导出=\" (if *QJ-TMP-TG-EXP* \"开\" \"关\")))))")
       (set_tile "ed_tblh" (qj:fmt *QJ-TBL-H* 0))
       (set_tile "tg_exp_json" (if *QJ-TBL-EXP* "1" "0"))
       (setq *QJ-TMP-TG-EXP* *QJ-TBL-EXP*)
-      (action_tile "tg_exp_json" "(setq *QJ-TMP-TG-EXP* (= $value \"1\"))")
+      (action_tile "tg_exp_json" "(progn (setq *QJ-TMP-TG-EXP* (= $value \"1\")) (qj:set-dlg-summary (strcat \"表格=\" *QJ-TMP-TMODE* \" | 同步导出=\" (if *QJ-TMP-TG-EXP* \"开\" \"关\"))))")
       (action_tile "accept"
         "(progn
            (setq *QJ-TBL-MODE* *QJ-TMP-TMODE*
@@ -2223,6 +2374,10 @@
     )
   )
   (if dcl-id (unload_dialog dcl-id))
+  (if ok
+    (princ (strcat "\n[统计表参数确认] 类型=" *QJ-TBL-MODE* " | 字高=" (qj:fmt *QJ-TBL-H* 0)
+                   "mm | 同步导出快照=" (if *QJ-TBL-EXP* "开" "关")))
+  )
   ok
 )
 
@@ -3328,35 +3483,48 @@
 )
 
 ;; 扫描全图实体索引: TRAYS / TRENCHS / PIPES / WELLS / NODES / EQS / CABLES
-(defun qj:scan-scene (/ ss n i e kv kind trays trenchs pipes wells nodes eqs cables pt pts hdl gb)
-  (setq trays nil trenchs nil pipes nil wells nil nodes nil eqs nil cables nil)
-  (setq ss (qj:ssget-curtab (list (list -3 (list *QJ-APP*)))))
+(defun qj:scan-scene-ss (ss / n i e kv kind trays trenchs pipes wells nodes eqs cables pt pts hdl gb par pe seen-h)
+  (setq trays nil trenchs nil pipes nil wells nil nodes nil eqs nil cables nil seen-h nil)
   (if ss
     (progn
       (setq n (sslength ss) i 0)
       (while (< i n)
-        (setq e (ssname ss i) kv (qj:read-kv e) kind (qj:assoc-get "KIND" kv "") hdl (qj:ent-handle e))
-        (cond
-          ((= kind "TRAY")
-           (setq pts (qj:get-ent-pts e))
-           (if (>= (length pts) 2) (setq trays (cons (list hdl e kv pts) trays))))
-          ((= kind "TRENCH")
-           (setq pts (qj:get-ent-pts e))
-           (if (>= (length pts) 2) (setq trenchs (cons (list hdl e kv pts) trenchs))))
-          ((= kind "PIPE")
-           (setq pts (qj:get-ent-pts e))
-           (if (>= (length pts) 2) (setq pipes (cons (list hdl e kv pts) pipes))))
-          ((= kind "WELL")
-           (setq pt (qj:ent-center e))
-           (if pt (setq wells (cons (list hdl e kv pt) wells))))
-          ((= kind "NODE")
-           (setq pt (qj:ent-center e))
-           (if pt (setq nodes (cons (list hdl e kv pt) nodes))))
-          ((= kind "EQ")
-           (setq gb (qj:ent-geom-box e))
-           (if gb (setq eqs (cons (list hdl e kv (nth 0 gb) (nth 1 gb) (nth 2 gb)) eqs))))
-          ((= kind "CABLE")
-           (setq cables (cons (list hdl e kv) cables)))
+        (setq e (ssname ss i) kv (qj:read-kv e) kind (qj:assoc-get "KIND" kv ""))
+        (if (member kind '("TRAY_GFX" "TRENCH_GFX" "LABEL" "EQ_GFX" "EQ_LABEL" "WELL_GFX" "WELL_LABEL" "NODE_GFX" "NODE_LABEL"))
+          (progn
+            (setq par (qj:assoc-get "PARENT" kv ""))
+            (if (and (/= par "") (setq pe (handent par)))
+              (setq e pe kv (qj:read-kv e) kind (qj:assoc-get "KIND" kv ""))
+            )
+          )
+        )
+        (setq hdl (strcase (qj:ent-handle e)))
+        (if (and (/= hdl "") (not (member hdl seen-h)))
+          (progn
+            (setq seen-h (cons hdl seen-h))
+            (cond
+              ((= kind "TRAY")
+               (setq pts (qj:get-ent-pts e))
+               (if (>= (length pts) 2) (setq trays (cons (list hdl e kv pts) trays))))
+              ((= kind "TRENCH")
+               (setq pts (qj:get-ent-pts e))
+               (if (>= (length pts) 2) (setq trenchs (cons (list hdl e kv pts) trenchs))))
+              ((= kind "PIPE")
+               (setq pts (qj:get-ent-pts e))
+               (if (>= (length pts) 2) (setq pipes (cons (list hdl e kv pts) pipes))))
+              ((= kind "WELL")
+               (setq pt (qj:ent-center e))
+               (if pt (setq wells (cons (list hdl e kv pt) wells))))
+              ((= kind "NODE")
+               (setq pt (qj:ent-center e))
+               (if pt (setq nodes (cons (list hdl e kv pt) nodes))))
+              ((= kind "EQ")
+               (setq gb (qj:ent-geom-box e))
+               (if gb (setq eqs (cons (list hdl e kv (nth 0 gb) (nth 1 gb) (nth 2 gb)) eqs))))
+              ((= kind "CABLE")
+               (setq cables (cons (list hdl e kv) cables)))
+            )
+          )
         )
         (setq i (1+ i))
       )
@@ -3369,6 +3537,27 @@
         (cons "NODES"   (reverse nodes))
         (cons "EQS"     (reverse eqs))
         (cons "CABLES"  (reverse cables)))
+)
+
+(defun qj:scan-scene ()
+  (qj:scan-scene-ss (qj:ssget-curtab (list (list -3 (list *QJ-APP*)))))
+)
+
+;; 辅助: 让用户选择整图全部或框选局部范围，返回对应 scene
+(defun qj:pick-scope-scene (act-name / opt ss)
+  (initget "All Select")
+  (setq opt (getkword (strcat "\n选择" act-name "范围 [整图全部(A)/框选局部(S)] <A>: ")))
+  (if (= opt "Select")
+    (progn
+      (princ (strcat "\n请框选要" act-name "的局部区域 (桥架/沟/井/管/设备/电缆): "))
+      (setq ss (ssget (list (list -3 (list *QJ-APP*)))))
+      (if ss
+        (qj:scan-scene-ss ss)
+        (progn (princ "\n[提示] 未选中任何 QJ 图元，自动回退为整图范围。") (qj:scan-scene))
+      )
+    )
+    (qj:scan-scene)
+  )
 )
 
 ;; 实时检测点 pt 吸附到了什么实体 (供连续绘图起终点即时回显)
@@ -4167,7 +4356,8 @@
                                   rids prev-rid ed mode rid pts chains cur-chain pt-it
                                   path-str c-ents seg-idx seg-n kv ent fkv tkv diag-f diag-t drop-rec
                                   reach-f reach-t phys-f brk ch dp
-                                  rep-cnt rep-step rep-feed std-zone nkv nr-c nr-p nr-s)
+                                  rep-cnt rep-step rep-feed std-zone nkv nr-c nr-p nr-s
+                                  cab-kw l-vd-eval vd-pct vd-str)
   (setq gnodes  (nth 0 graph)
         adj     (nth 1 graph)
         eq-vmap (nth 2 graph)
@@ -4316,6 +4506,12 @@
                                   (* *QJ-K-WAVE* rep-step (* 0.5 (float rep-cnt) (float (1- rep-cnt))))))))
             )
           )
+          (setq cab-kw    (if (numberp *QJ-CAB-KW*) *QJ-CAB-KW* 0.0)
+                l-vd-eval (if (and (> rep-cnt 1) (= rep-feed "RADIAL"))
+                            (+ l-single (* *QJ-K-WAVE* rep-step (float (1- rep-cnt))))
+                            l-single)
+                vd-pct    (qj:calc-vdrop-pct spec cab-sys l-vd-eval cnt cab-kw)
+                vd-str    (if vd-pct (qj:fmt vd-pct 2) ""))
 
           (qj:delete-cable-by-id cid)
           (setq c-ents nil seg-n (max 1 (length chains)) seg-idx 1)
@@ -4330,6 +4526,8 @@
                            (cons "SPEC" spec)
                            (cons "CNT" (itoa cnt))
                            (cons "OD" (qj:fmt od 1))
+                           (cons "KW" (qj:fmt cab-kw 1))
+                           (cons "VDROP" vd-str)
                            (cons "LTRAY" (qj:fmt l-tray 2))
                            (cons "LTRENCH" (qj:fmt l-trench 2))
                            (cons "LPIPE" (qj:fmt l-pipe 2))
@@ -4362,6 +4560,7 @@
                 (cons "LVERT" l-vert) (cons "LDROP" l-drop)
                 (cons "LTERM" (+ l-term-f l-term-t)) (cons "LWELL" l-well)
                 (cons "LSINGLE" l-single) (cons "LTOTAL" l-total)
+                (cons "KW" cab-kw) (cons "VDROP" vd-pct)
                 (cons "PATH" path-str) (cons "ENTS" (reverse c-ents)))
         )
       )
@@ -4442,7 +4641,10 @@
                            " | 过井盘留: " (qj:assoc-get "LWELL" mkv "0") " m"
                            " | 波形系数: " (qj:assoc-get "KWAVE" mkv "1.025")))
             (princ (strcat "\n  >> 单根工程长: " (qj:assoc-get "LSINGLE" mkv "0") " m"
-                           "  |  合计总长: " (qj:assoc-get "LTOTAL" mkv "0") " m"))
+                           "  |  合计总长: " (qj:assoc-get "LTOTAL" mkv "0") " m"
+                           (if (/= (qj:assoc-get "VDROP" mkv "") "")
+                             (strcat "  |  负荷: " (qj:assoc-get "KW" mkv "0") "kW  |  压降 ΔU=" (qj:assoc-get "VDROP" mkv "") "%")
+                             "")))
             (princ (strcat "\n  >> 途径路由: " (qj:assoc-get "PATH" mkv "")))
           )
         )
@@ -5002,14 +5204,11 @@
               (setq rids (mapcar 'strcase (qj:split (qj:assoc-get "RIDS" ckv "") ",")))
               (if (member (strcase tid) rids)
                 (progn
-                  (setq cpts (qj:get-ent-pts (nth 1 (assoc (strcase (qj:assoc-get "CID" ckv ""))
-                               (mapcar (function (lambda (x) (list (strcase (qj:assoc-get "CID" (nth 2 x) "")) x)))
-                                       (qj:assoc-get "CABLES" scene nil))))))
-                  (if (null cpts)
-                    (foreach ce (qj:assoc-get "CABLES" scene nil)
-                      (if (= (strcase (qj:assoc-get "CID" (nth 2 ce) "")) (strcase (qj:assoc-get "CID" ckv "")))
-                        (setq cpts (qj:get-ent-pts (nth 1 ce)))
-                      )
+                  (setq cpts nil)
+                  (foreach ce (qj:assoc-get "CABLES" scene nil)
+                    (if (and (null cpts)
+                             (= (strcase (qj:assoc-get "CID" (nth 2 ce) "")) (strcase (qj:assoc-get "CID" ckv ""))))
+                      (setq cpts (nth 3 ce))
                     )
                   )
                   (setq prev-in nil k 0)
@@ -5386,6 +5585,7 @@
                        "\",\"spec\":\"" (qj:json-esc (qj:assoc-get "SPEC" kv ""))
                        "\",\"cnt\":" (qj:assoc-get "CNT" kv "1")
                        ",\"od\":" (qj:assoc-get "OD" kv "20.0")
+                       ",\"kw\":" (qj:assoc-get "KW" kv "0")
                        ",\"locked\":" (if (= (qj:assoc-get "LOCKED" kv "0") "1") "true" "false")
                        ",\"l_tray\":" (qj:assoc-get "LTRAY" kv "0")
                        ",\"l_trench\":" (qj:assoc-get "LTRENCH" kv "0")
@@ -5446,9 +5646,8 @@
 )
 
 ;; 导出完整 v1.2 JSON 拓扑快照 (同步写出纯 ASCII 必成功镜像 /tmp/qj_route_latest_snapshot.json，彻底无惧中文路径!) + CSV
-(defun qj:export-snapshot (/ scene dir base dwg-file json-path tmp-json csv-path fp kv cables fills pfills exp-ts ok-local ok-tmp)
-  (setq scene    (qj:scan-scene)
-        fills    (qj:calc-tray-fills scene)
+(defun qj:export-snapshot-scene (scene / dir base dwg-file json-path tmp-json csv-path fp kv cables fills pfills exp-ts ok-local ok-tmp)
+  (setq fills    (qj:calc-tray-fills scene)
         pfills   (qj:calc-pipe-fills scene)
         cables   (qj:collect-master-cables scene)
         dir      (getvar "DWGPREFIX")
@@ -5494,6 +5693,10 @@
     )
   )
   (if ok-local json-path tmp-json)
+)
+
+(defun qj:export-snapshot ()
+  (qj:export-snapshot-scene (qj:scan-scene))
 )
 
 
@@ -5658,10 +5861,11 @@
   (princ)
 )
 
-;; 10.4 QJTRAY — 连续绘制双线桥架 (画完回车继续下一段，按 S 随时换规格)
+;; 10.4 QJTRAY — 连续绘制双线桥架 (每次启动默认中心线+45度斜切，画完回车继续下一段，按 S 随时换规格)
 (defun c:QJTRAY (/ loop pts off-d cpts tid kv ent scene drawn)
   (qj:begin-tx)
   (qj:init-env)
+  (setq *QJ-TRAY-ALIGN* "C" *QJ-TRAY-BEND* "M")
   (if (qj:dlg-tray)
     (progn
       (setq loop T drawn 0)
@@ -5751,10 +5955,11 @@
   (princ)
 )
 
-;; 10.6 QJTRENCH — 连续绘制双线电缆沟 (支持 400x600 / 600x600 等规格，自动入井裁口)
+;; 10.6 QJTRENCH — 连续绘制双线电缆沟 (每次启动默认中心线，支持 400x600 / 600x600 等规格，自动入井裁口)
 (defun c:QJTRENCH (/ loop pts off-d cpts gid kv ent scene drawn)
   (qj:begin-tx)
   (qj:init-env)
+  (setq *QJ-TR-ALIGN* "C")
   (if (qj:dlg-trench)
     (progn
       (setq loop T drawn 0)
@@ -6686,8 +6891,11 @@
                     (progn
                       (setq ok-cnt (1+ ok-cnt) last-ftag ftag)
                       (princ (strcat "\n  [已敷设 #" (itoa ok-cnt) "] " *QJ-CAB-ID* " (" ftag " -> " ttag ") "
-                                     *QJ-CAB-SPEC* " x" (itoa *QJ-CAB-N*) " | 总长=" (qj:fmt (qj:assoc-get "LTOTAL" res 0.0) 2)
-                                     "m  (直接回车沿用起点 " ftag " 继续连下一台，按S改型号，按X退出)"))
+                                     *QJ-CAB-SPEC* " x" (itoa *QJ-CAB-N*) " | 总长=" (qj:fmt (qj:assoc-get "LTOTAL" res 0.0) 2) "m"
+                                     (if (qj:assoc-get "VDROP" res nil)
+                                       (strcat " | ΔU=" (qj:fmt (qj:assoc-get "VDROP" res nil) 2) "%")
+                                       "")
+                                     "  (直接回车沿用起点 " ftag " 继续连下一台，按S改型号，按X退出)"))
                       (if *QJ-CAB-TRACE* (qj:highlight-cable *QJ-CAB-ID*))
                     )
                   )
@@ -7334,6 +7542,7 @@
             ehdl (strcase (qj:ent-handle e)))
       (cond
         ((= kind "TRAY")
+         (setq *QJ-SAVED-ALIGN* *QJ-TRAY-ALIGN* *QJ-SAVED-BEND* *QJ-TRAY-BEND*)
          (setq *QJ-TRAY-SYS*  (qj:assoc-get "SYS" kv "P")
                *QJ-TRAY-TYPE* (qj:assoc-get "TTYPE" kv "CT")
                *QJ-TRAY-W*    (qj:parse-real (qj:assoc-get "W" kv "300") 300.0)
@@ -7341,6 +7550,7 @@
                *QJ-TRAY-EL1*  (qj:parse-real (qj:assoc-get "EL1" kv "3.60") 3.60)
                *QJ-TRAY-EL2*  (qj:parse-real (qj:assoc-get "EL2" kv "3.60") 3.60)
                *QJ-TRAY-ZONE* (qj:assoc-get "ZONE" kv "1F")
+               *QJ-TRAY-ALIGN* (qj:assoc-get "ALIGN" kv "C")
                *QJ-TRAY-BEND* (qj:assoc-get "BEND" kv "M"))
          (setq *QJ-IN-EDIT* T)
          (if (qj:dlg-tray)
@@ -7364,15 +7574,18 @@
              (princ (strcat "\n[QJEDIT] 已更新桥架 " (qj:assoc-get "ID" kv "") " (自动标注=" (if *QJ-TRAY-AUTOLAB* "开" "关") ")。"))
            )
            (setq *QJ-IN-EDIT* nil)
-         ))
+         )
+         (setq *QJ-TRAY-ALIGN* *QJ-SAVED-ALIGN* *QJ-TRAY-BEND* *QJ-SAVED-BEND*))
         ((= kind "TRENCH")
+         (setq *QJ-SAVED-TR-ALIGN* *QJ-TR-ALIGN*)
          (setq *QJ-TR-SYS*   (qj:assoc-get "SYS" kv "ALL")
                *QJ-TR-W*     (qj:parse-real (qj:assoc-get "W" kv "600") 600.0)
                *QJ-TR-H*     (qj:parse-real (qj:assoc-get "H" kv "800") 800.0)
                *QJ-TR-TIERS* (qj:parse-int (qj:assoc-get "TIERS" kv "2") 2)
                *QJ-TR-EL1*   (qj:parse-real (qj:assoc-get "EL1" kv "-0.80") -0.80)
                *QJ-TR-EL2*   (qj:parse-real (qj:assoc-get "EL2" kv "-0.80") -0.80)
-               *QJ-TR-ZONE*  (qj:assoc-get "ZONE" kv "OUT"))
+               *QJ-TR-ZONE*  (qj:assoc-get "ZONE" kv "OUT")
+               *QJ-TR-ALIGN* (qj:assoc-get "ALIGN" kv "C"))
          (setq *QJ-IN-EDIT* T)
          (if (qj:dlg-trench)
            (progn
@@ -7394,7 +7607,8 @@
              (princ (strcat "\n[QJEDIT] 已更新电缆沟 " (qj:assoc-get "ID" kv "") " (自动标注=" (if *QJ-TR-AUTOLAB* "开" "关") ")。"))
            )
            (setq *QJ-IN-EDIT* nil)
-         ))
+         )
+         (setq *QJ-TR-ALIGN* *QJ-SAVED-TR-ALIGN*))
         ((= kind "WELL")
          (setq *QJ-WELL-ID*    (qj:assoc-get "ID" kv "DJ-01")
                *QJ-WELL-SYS*   (qj:assoc-get "SYS" kv "ALL")
@@ -7752,12 +7966,12 @@
 
 ;; 10.28 QJTABLE — 绘制全中文 CAD 统计表 (含桥架/电缆沟/电缆井/埋管)
 (defun c:QJTABLE (/ scene cables trays trenchs wells pipes fills rfills zmap ins-pt rows headers col-ws h
-                    kv spec-map it key prev len-m cnt rc feed zm zstr grand-len f-str fill-item rf)
+                    kv spec-map it key prev len-m cnt rc feed zm zstr grand-len f-str fill-item rf vd-s)
   (qj:begin-tx)
   (qj:init-env)
   (if (qj:dlg-table)
     (progn
-      (setq scene   (qj:scan-scene)
+      (setq scene   (qj:pick-scope-scene "统计")
             cables  (qj:collect-master-cables scene)
             trays   (qj:assoc-get "TRAYS" scene nil)
             trenchs (qj:assoc-get "TRENCHS" scene nil)
@@ -7771,13 +7985,14 @@
       (if ins-pt
         (cond
           ((= *QJ-TBL-MODE* "DET")
-           (setq headers '("电缆编号" "起点" "终点" "系统" "电缆型号规格" "根数" "桥架(m)" "沟道(m)" "埋管(m)" "垂直(m)" "预留(m)" "单根(m)" "总长(m)")
-                 col-ws  (list (* 11 h) (* 11 h) (* 11 h) (* 5 h) (* 25 h) (* 7 h) (* 8 h) (* 8 h) (* 8 h) (* 8 h) (* 8 h) (* 9 h) (* 9 h))
+           (setq headers '("电缆编号" "起点" "终点" "系统" "电缆型号规格" "根数" "桥架(m)" "沟道(m)" "埋管(m)" "垂直(m)" "预留(m)" "单根(m)" "总长(m)" "压降ΔU%")
+                 col-ws  (list (* 11 h) (* 11 h) (* 11 h) (* 5 h) (* 24 h) (* 7 h) (* 8 h) (* 8 h) (* 8 h) (* 8 h) (* 8 h) (* 9 h) (* 9 h) (* 9 h))
                  rows nil grand-len 0.0)
            (foreach kv cables
              (setq grand-len (+ grand-len (qj:parse-real (qj:assoc-get "LTOTAL" kv "0") 0.0))
                    rc        (max 1 (qj:parse-int (qj:assoc-get "REPCNT" kv "1") 1))
-                   feed      (strcase (qj:assoc-get "FEED" kv "RADIAL")))
+                   feed      (strcase (qj:assoc-get "FEED" kv "RADIAL"))
+                   vd-s      (qj:assoc-get "VDROP" kv ""))
              (setq rows (cons (list (qj:assoc-get "CID" kv "") (qj:assoc-get "FROM" kv "") (qj:assoc-get "TO" kv "")
                                     (qj:assoc-get "SYS" kv "") (qj:assoc-get "SPEC" kv "")
                                     (if (> rc 1)
@@ -7785,10 +8000,11 @@
                                       (qj:assoc-get "CNT" kv "1"))
                                     (qj:assoc-get "LTRAY" kv "0") (qj:assoc-get "LTRENCH" kv "0") (qj:assoc-get "LPIPE" kv "0")
                                     (qj:assoc-get "LVERT" kv "0") (qj:assoc-get "LTERM" kv "0")
-                                    (qj:assoc-get "LSINGLE" kv "0") (qj:assoc-get "LTOTAL" kv "0")) rows))
+                                    (qj:assoc-get "LSINGLE" kv "0") (qj:assoc-get "LTOTAL" kv "0")
+                                    (if (/= vd-s "") (strcat vd-s "%") "-")) rows))
            )
            (setq rows (append (reverse rows)
-                              (list (list "合计" (strcat (itoa (length cables)) " 回路") "" "" "" "" "" "" "" "" "" "" (qj:fmt grand-len 1)))))
+                              (list (list "合计" (strcat (itoa (length cables)) " 回路") "" "" "" "" "" "" "" "" "" "" (qj:fmt grand-len 1) ""))))
            (qj:draw-cad-table ins-pt "电缆自动敷设清册及 2.5D 分段长度明细表" headers col-ws rows h))
 
           ((= *QJ-TBL-MODE* "SUM")
@@ -7874,16 +8090,18 @@
            (qj:draw-cad-table ins-pt "桥架、竖井桥架、电缆沟、电缆井与埋管工程量汇总表" headers col-ws (reverse rows) h))
         )
       )
-      (if *QJ-TBL-EXP* (qj:export-snapshot))
+      (if *QJ-TBL-EXP* (qj:export-snapshot-scene scene))
     )
   )
   (qj:end-tx)
   (princ)
 )
 
-;; 10.29 QJEXPORT
-(defun c:QJEXPORT ()
-  (qj:export-snapshot)
+;; 10.29 QJEXPORT (支持整图或框选局部导出)
+(defun c:QJEXPORT (/ scene)
+  (qj:init-env)
+  (setq scene (qj:pick-scope-scene "导出"))
+  (qj:export-snapshot-scene scene)
   (princ)
 )
 
@@ -8117,10 +8335,11 @@
   (princ)
 )
 
-;; 10.34 QJPANEL — 导出 v1.2 拓扑快照并启动 macOS 原生伴生工作台 (QJRoutePanel.app)
-(defun c:QJPANEL (/ json-path ptr-fp can-start launched)
+;; 10.34 QJPANEL — 导出 v1.2 拓扑快照并启动 macOS 原生伴生工作台 (支持整图或框选局部导出!)
+(defun c:QJPANEL (/ scene json-path ptr-fp can-start launched)
   (qj:init-env)
-  (setq json-path (qj:export-snapshot))
+  (setq scene     (qj:pick-scope-scene "导出")
+        json-path (qj:export-snapshot-scene scene))
   (setq ptr-fp (open "/tmp/qj_route_latest.txt" "w"))
   (if ptr-fp
     (progn

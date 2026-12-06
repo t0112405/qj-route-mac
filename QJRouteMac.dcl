@@ -84,6 +84,7 @@ qj_tray_dlg : dialog {
       : radio_button { key = "rb_bd_a"; label = "圆弧弯通"; }
     }
   }
+  : text { key = "txt_summary"; label = ""; }
   ok_cancel;
 }
 
@@ -158,6 +159,7 @@ qj_trench_dlg : dialog {
     : radio_button { key = "rb_al_l"; label = "左边线"; }
     : radio_button { key = "rb_al_r"; label = "右边线"; }
   }
+  : text { key = "txt_summary"; label = ""; }
   ok_cancel;
 }
 
@@ -231,6 +233,7 @@ qj_well_dlg : dialog {
       label = "提示: 管道/电缆沟接入井外壁即可自动拓扑连通，并计入单次穿井盘留";
     }
   }
+  : text { key = "txt_summary"; label = ""; }
   ok_cancel;
 }
 
@@ -304,6 +307,7 @@ qj_pipe_dlg : dialog {
       label = "绘制后自动添加侧旁防遮挡标注";
     }
   }
+  : text { key = "txt_summary"; label = ""; }
   ok_cancel;
 }
 
@@ -361,6 +365,7 @@ qj_eq_dlg : dialog {
       : radio_button { key = "rb_en_sid"; label = "侧进侧出"; }
     }
   }
+  : text { key = "txt_summary"; label = ""; }
   ok_cancel;
 }
 
@@ -466,6 +471,7 @@ qj_node_dlg : dialog {
       label = "标准层复用: 设复倍数 N>1 (如10=每3层1箱共30层) 即可按同分区 ZONE 自动算量!";
     }
   }
+  : text { key = "txt_summary"; label = ""; }
   ok_cancel;
 }
 
@@ -508,14 +514,20 @@ qj_link_dlg : dialog {
       : edit_box {
         key = "ed_n";
         label = "并联根数 N:";
-        edit_width = 6;
+        edit_width = 5;
         edit_limit = 8;
       }
       : edit_box {
         key = "ed_od";
         label = "单根外径 OD (mm):";
-        edit_width = 8;
+        edit_width = 7;
         edit_limit = 16;
+      }
+      : edit_box {
+        key = "ed_kw";
+        label = "负荷 P (kW):";
+        edit_width = 7;
+        edit_limit = 12;
       }
     }
   }
@@ -530,6 +542,7 @@ qj_link_dlg : dialog {
       label = "敷设完成后立即高亮显示 2.5D 路径";
     }
   }
+  : text { key = "txt_summary"; label = ""; }
   ok_cancel;
 }
 
@@ -619,6 +632,7 @@ qj_set_dlg : dialog {
       edit_limit = 12;
     }
   }
+  : text { key = "txt_summary"; label = ""; }
   ok_cancel;
 }
 
@@ -644,5 +658,6 @@ qj_table_dlg : dialog {
       label = "同时导出 JSON 拓扑快照与 CSV 清单 (供 macOS 面板/Excel 使用)";
     }
   }
+  : text { key = "txt_summary"; label = ""; }
   ok_cancel;
 }
